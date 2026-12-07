@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Square, Paperclip, Search, Brain } from 'lucide-react';
+import { Send, Square, Paperclip, Search, Brain, AudioLines } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
@@ -13,6 +13,8 @@ import {
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
 import { useSpeech } from '../../hooks/useSpeech';
+import { useWakeWord } from '../../hooks/useWakeWord';
+import { useTtsStore } from '../../lib/tts';
 import type {
   ChatMessage,
   MessageTelemetry,
@@ -182,8 +184,9 @@ export function InputArea() {
     resetStream();
   }, [resetStream]);
 
-  const sendMessage = useCallback(async () => {
-    const content = input.trim();
+  // [custom] `override` lets hands-free voice mode send a transcript directly.
+  const sendMessage = useCallback(async (override?: string) => {
+    const content = (override ?? input).trim();
     if (!content || streamState.isStreaming) return;
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
@@ -565,6 +568,26 @@ export function InputArea() {
     thinkActive,
   ]);
 
+  // [custom] Hands-free: "Hey Jarvis" -> record -> transcribe -> send.
+  // Detection pauses while a reply is streaming or being read aloud.
+  const ttsState = useTtsStore((s) => s.state);
+  const wakeWordThreshold = useAppStore((s) => s.settings.wakeWordThreshold);
+  const handsFree = useWakeWord({
+    busy: streamState.isStreaming || ttsState !== 'idle',
+    threshold: wakeWordThreshold,
+    onCommand: (text) => void sendMessage(text),
+  });
+  const handsFreeOn = handsFree.state !== 'off';
+  useEffect(() => {
+    if (handsFree.error) toast.error(handsFree.error, { duration: 8000 });
+  }, [handsFree.error]);
+  const handsFreeStatus =
+    handsFree.state === 'loading' ? 'Loading wake word model…'
+    : handsFree.state === 'recording' ? 'Listening… (stops after a pause)'
+    : handsFree.state === 'transcribing' ? 'Transcribing…'
+    : streamState.isStreaming || ttsState !== 'idle' ? 'Answering — wake word paused'
+    : 'Say “Hey Jarvis”';
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -613,6 +636,32 @@ export function InputArea() {
               <Brain size={12} />
               Think
             </button>
+          )}
+          {speechEnabled && speechAvailable && (
+            <button
+              type="button"
+              onClick={() => (handsFreeOn ? handsFree.stop() : void handsFree.start())}
+              aria-pressed={handsFreeOn}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer"
+              style={{
+                background: handsFreeOn ? 'var(--color-accent-subtle)' : 'transparent',
+                border: `1px solid ${handsFreeOn ? 'var(--color-accent)' : 'var(--color-border)'}`,
+                color: handsFreeOn ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
+              }}
+              title={handsFreeOn ? 'Hands-free: on — say “Hey Jarvis”' : 'Hands-free: off'}
+            >
+              <AudioLines size={12} />
+              Hands-free
+            </button>
+          )}
+          {handsFreeOn && (
+            <span
+              className="text-[11px]"
+              style={{ color: handsFree.state === 'recording' ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }}
+            >
+              {handsFreeStatus}
+              {handsFree.peak > 0 && handsFree.state === 'listening' && ` · score ${handsFree.peak.toFixed(2)}`}
+            </span>
           )}
         </div>
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (
@@ -665,7 +714,7 @@ export function InputArea() {
               reason={micReason}
             />
             <button
-              onClick={sendMessage}
+              onClick={() => sendMessage()}
               disabled={streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"

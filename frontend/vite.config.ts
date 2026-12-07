@@ -65,6 +65,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // [custom] allow Tailscale Serve (https://<host>.<tailnet>.ts.net) for iPad access
+    allowedHosts: ['.ts.net'],
     proxy: {
       // ws: true is required for the /v1/agents/events WebSocket. Without it
       // Vite proxies the HTTP request but not the upgrade, so the socket never

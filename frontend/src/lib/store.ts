@@ -108,6 +108,8 @@ interface Settings {
   speechEnabled: boolean;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
+  // [custom] Hands-free "Hey Jarvis" trigger score (0-1); lower = more sensitive.
+  wakeWordThreshold: number;
   // IANA time zone for dates in answers; '' = this device's zone.
   timeZone: string;
 }
@@ -125,6 +127,7 @@ function loadSettings(): Settings {
     speechEnabled: false,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
+    wakeWordThreshold: 0.5,
     timeZone: '',
   };
   try {

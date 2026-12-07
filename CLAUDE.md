@@ -44,6 +44,49 @@ tool turns; other agents (e.g. `native_react`) still drop it.
 Known pre-existing failures (not ours): `tests/engine/test_gemma_cpp.py::TestGemmaCppLive`
 (4 tests) fail without gemma.cpp weights, also on unmodified upstream.
 
+### Hands-free "Hey Jarvis" voice mode (2026-12-08)
+
+The Mac mini has no microphone; the iPad is the mic/speaker over Tailscale (below).
+Wake word detection runs **in the browser** (openWakeWord `hey_jarvis` ONNX models on
+onnxruntime-web, wasm, single-threaded). Nothing streams to the server until a command is
+spoken. Frontend-only; the backend is unchanged.
+
+| File | Role |
+|---|---|
+| `frontend/src/lib/wakeword/detector.ts` | TS port of openWakeWord streaming features + predict (mel → embedding → classifier, 80 ms chunks, first 5 scores zeroed) |
+| `frontend/src/lib/wakeword/models.ts` | onnxruntime-web sessions; wasm URL via Vite `?url` |
+| `frontend/src/lib/wakeword/audio.ts` | 16 kHz downsampler, energy endpointer + noise floor, WAV encoder, `cleanCommand()` strips a leaked "hey jarvis/헤이 자비스" |
+| `frontend/src/hooks/useWakeWord.ts` | mic → AudioWorklet → detect → beep → record until 1.2 s of silence → `/v1/speech/transcribe` (WAV) → `onCommand`; paused while a reply streams or TTS is speaking |
+| `frontend/public/wakeword/` | 3 ONNX models (3.7 MB, **CC BY-NC-SA 4.0**, see README) + `capture-worklet.js` |
+| `frontend/src/components/Chat/InputArea.tsx` | "Hands-free" pill (shown when Speech-to-Text is enabled and an STT backend is up) + status line with the live wake score; `sendMessage(override?)` |
+| `frontend/src/lib/store.ts`, `pages/SettingsPage.tsx` | `settings.wakeWordThreshold` (default 0.5) + "Hey Jarvis threshold" slider |
+| `frontend/package.json` | `onnxruntime-web` 1.31.1 (exact); `allowScripts.protobufjs = false` (its postinstall is a version check, not needed) |
+
+Verification:
+- `npx vitest run src/lib/wakeword` covers the detector and the audio helpers.
+- The real-model check matches the Python reference to 4 decimals. Run it with
+  `WAKEWORD_AUDIO_DIR=<dir of 16 kHz wavs> npx vitest run scripts/wakeword`, outside
+  `src/` so `tsc -b` ignores node types.
+- Browser E2E in headless Chrome with an injected WAV-backed `getUserMedia`: detect (score 0.92),
+  transcribe ("What is 17 times 23?"), send, answer "391", then back to listening.
+  Chrome's `--use-file-for-fake-audio-capture` produced silence here, so the WAV is injected instead.
+
+Known limits:
+- The model is English-trained: "Hey Travis" also scores 0.94, and a Korean-TTS
+  "헤이 자비스" only scored 0.29. Tune the threshold on the real voice; the status line shows the score.
+- iOS: the page must stay in the foreground with the screen on. Turning the toggle on must
+  be a tap, because of the audio policy.
+
+`frontend/vite.config.ts`: `allowedHosts: ['.ts.net']` lets Tailscale Serve reach the Vite dev server.
+
+## Remote access (Tailscale)
+
+- `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.
+  HTTPS certificates are on and Funnel is **off**.
+- HTTPS is required for browser mic access, so plain `http://100.x` will not work on the iPad.
+- Status: `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve status`.
+  Disable: `... serve --https=443 off`.
+
 ## Install environment (as installed 2026-12-07)
 
 | Item | Value |

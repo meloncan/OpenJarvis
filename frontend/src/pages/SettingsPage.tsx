@@ -824,6 +824,21 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+            {/* [custom] Hands-free "Hey Jarvis" sensitivity */}
+            <SettingRow
+              label="Hey Jarvis threshold"
+              description={`Hands-free wake score needed (${settings.wakeWordThreshold.toFixed(2)}). Lower = wakes more easily, more false triggers`}
+            >
+              <input
+                type="range"
+                min="0.1"
+                max="0.9"
+                step="0.05"
+                value={settings.wakeWordThreshold}
+                onChange={(e) => { updateSettings({ wakeWordThreshold: parseFloat(e.target.value) }); showSaved(); }}
+                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+              />
+            </SettingRow>
             <SettingRow label="Text-to-Speech" description="Show a read-aloud button on assistant replies">
               <button
                 onClick={() => { updateSettings({ voiceOutputEnabled: !settings.voiceOutputEnabled }); showSaved(); }}
