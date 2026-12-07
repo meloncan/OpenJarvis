@@ -51,7 +51,8 @@ They were reduced to `enabled = ["calculator", "think", "web_search"]` because:
   docker variant `tools/code_interpreter_docker.py`, `tools/docker_shell_exec.py`) execute code.
 - `file_read` is **unrestricted** while `[security].allowed_dirs` is empty
   (`src/openjarvis/tools/_paths.py:31-34`). Set `allowed_dirs` before enabling it.
-- `jarvis doctor` recommends `security.profile = 'personal'` (not yet set).
+- `[security] profile = "personal"` is set (doctor recommendation): redact mode, rate limiting,
+  no local engine/tool bypass, API server bound to 127.0.0.1 (`_SECURITY_PROFILES`, `core/config.py:1464`).
 - Security policy code: `src/openjarvis/security/`, config `SecurityConfig` (`core/config.py:1432`),
   sandboxing `src/openjarvis/sandbox/`, `SandboxConfig` (`core/config.py:1554`).
 
