@@ -158,6 +158,13 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         fn["arguments"] = json.loads(args)
                     except (json.JSONDecodeError, TypeError):
                         pass
+        # [custom] Send back the reasoning trace of earlier assistant turns.
+        # With think=True, qwen3.5 intermittently returns an empty answer
+        # after a tool result when the tool-call turn's thinking is dropped.
+        for md, msg in zip(msg_dicts, messages):
+            thinking = (getattr(msg, "metadata", None) or {}).get("thinking")
+            if md.get("role") == "assistant" and isinstance(thinking, str) and thinking:
+                md["thinking"] = thinking
         payload: Dict[str, Any] = {
             "model": model,
             "messages": msg_dicts,
@@ -230,6 +237,10 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
             "model": data.get("model", model),
             "finish_reason": "stop",
         }
+        # [custom] Surface the reasoning trace so agents can send it back.
+        thinking = data.get("message", {}).get("thinking")
+        if isinstance(thinking, str) and thinking:
+            result["thinking"] = thinking
         # Extract timing from Ollama response (nanoseconds → seconds)
         result["ttft"] = data.get("prompt_eval_duration", 0) / 1e9
         result["engine_timing"] = {

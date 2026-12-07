@@ -8,6 +8,8 @@ export interface ChatRequest {
   stream: true;
   temperature?: number;
   max_tokens?: number;
+  /** [custom] Extended thinking; the server honors it for local Ollama models only. */
+  think?: boolean;
 }
 
 export async function* streamChat(

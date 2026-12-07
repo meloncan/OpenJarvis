@@ -210,6 +210,10 @@ interface AppState {
   deepResearch: boolean;
   setDeepResearch: (on: boolean) => void;
 
+  // [custom] Extended-thinking toggle (local Ollama models only)
+  thinkMode: boolean;
+  setThinkMode: (on: boolean) => void;
+
   // Actions: models & server
   setModels: (models: ModelInfo[]) => void;
   setModelsLoading: (loading: boolean) => void;
@@ -481,6 +485,10 @@ export const useAppStore = create<AppState>((set, get) => {
     // ── Deep Research ─────────────────────────────────────────────
     deepResearch: false,
     setDeepResearch: (on: boolean) => set({ deepResearch: on }),
+
+    // ── [custom] Think toggle ─────────────────────────────────────
+    thinkMode: false,
+    setThinkMode: (on: boolean) => set({ thinkMode: on }),
 
     // ── Models & server ────────────────────────────────────────────
 

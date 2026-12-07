@@ -28,6 +28,9 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int = 1024
     stream: bool = False
     tools: Optional[List[Dict[str, Any]]] = None
+    # [custom] Per-request extended-thinking toggle. Honored only for models
+    # served by the local Ollama engine; ignored (never forwarded) otherwise.
+    think: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------

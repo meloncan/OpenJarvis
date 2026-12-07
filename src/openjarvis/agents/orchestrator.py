@@ -482,12 +482,16 @@ class OrchestratorAgent(ToolUsingAgent):
                 for i, tc in enumerate(raw_tool_calls)
             ]
 
-            # Append assistant message with tool calls
+            # Append assistant message with tool calls. [custom] Keep the
+            # turn's reasoning trace (Ollama think=True) so the engine can
+            # send it back; dropping it can yield an empty final answer.
+            thinking = result.get("thinking")
             messages.append(
                 Message(
                     role=Role.ASSISTANT,
                     content=content,
                     tool_calls=tool_calls,
+                    metadata={"thinking": thinking} if thinking else {},
                 )
             )
 

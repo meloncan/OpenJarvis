@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Square, Paperclip, Search } from 'lucide-react';
+import { Send, Square, Paperclip, Search, Brain } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
@@ -101,6 +101,16 @@ export function InputArea() {
   const modelLoading = useAppStore((s) => s.modelLoading);
   const deepResearch = useAppStore((s) => s.deepResearch);
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
+  // [custom] Think toggle: only offered for local models. Cloud models are
+  // listed elsewhere; local engine models are reported as owned_by
+  // 'openjarvis' by /v1/models. The server re-checks and only forwards
+  // `think` to the Ollama engine.
+  const thinkMode = useAppStore((s) => s.thinkMode);
+  const setThinkMode = useAppStore((s) => s.setThinkMode);
+  const isLocalModel = useAppStore(
+    (s) => s.models.find((m) => m.id === s.selectedModel)?.owned_by === 'openjarvis',
+  );
+  const thinkActive = thinkMode && isLocalModel && !deepResearch;
   const corpusSync = useResearchCorpusSync(deepResearch);
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
 
@@ -378,7 +388,14 @@ export function InputArea() {
         }
       } else {
       for await (const sseEvent of streamChat(
-        { model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens },
+        {
+          model: selectedModel,
+          messages: apiMessages,
+          stream: true,
+          temperature,
+          max_tokens: maxTokens,
+          ...(isLocalModel ? { think: thinkActive } : {}),
+        },
         controller.signal,
       )) {
         const eventName = sseEvent.event;
@@ -544,6 +561,8 @@ export function InputArea() {
     deepResearch,
     temperature,
     maxTokens,
+    isLocalModel,
+    thinkActive,
   ]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -573,6 +592,28 @@ export function InputArea() {
             <Search size={12} />
             Deep Research
           </button>
+          {isLocalModel && !deepResearch && (
+            <button
+              type="button"
+              onClick={() => setThinkMode(!thinkMode)}
+              disabled={streamState.isStreaming}
+              aria-pressed={thinkMode}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
+              style={{
+                background: thinkMode ? 'var(--color-accent-subtle)' : 'transparent',
+                border: `1px solid ${thinkMode ? 'var(--color-accent)' : 'var(--color-border)'}`,
+                color: thinkMode ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
+              }}
+              title={
+                thinkMode
+                  ? 'Think: on — slower (~10–20s), better at multi-step reasoning (local model only)'
+                  : 'Think: off — fast replies (local model only)'
+              }
+            >
+              <Brain size={12} />
+              Think
+            </button>
+          )}
         </div>
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (
           <div

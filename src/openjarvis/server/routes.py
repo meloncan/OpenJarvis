@@ -491,6 +491,29 @@ def _engine_key_for_model(engine: Any, model: str) -> str | None:
     return None
 
 
+# [custom] Engines that honor the per-request ``think`` toggle. Only the local
+# Ollama adapter understands it (engine/ollama.py defaults it to False).
+_THINK_ENGINES = frozenset({"ollama"})
+# Ollama counts thinking tokens against num_predict; without headroom the
+# reasoning trace eats the budget and the visible answer comes back empty.
+_THINK_MIN_MAX_TOKENS = 8192
+
+
+def _resolve_think(engine: Any, model: str, req: ChatCompletionRequest) -> bool | None:
+    """Return the ``think`` value to forward, or ``None`` to forward nothing."""
+    if req.think is None:
+        return None
+    try:
+        key = _engine_key_for_model(engine, model)
+    except Exception:  # noqa: BLE001 — unknown routing: never forward
+        return None
+    return req.think if key in _THINK_ENGINES else None
+
+
+def _think_max_tokens(think: bool | None, max_tokens: int) -> int:
+    return max(max_tokens, _THINK_MIN_MAX_TOKENS) if think else max_tokens
+
+
 def _local_engine_advertises(
     engine: Any, model: str, *, known_models: set[str] | None = None
 ) -> bool:
@@ -570,6 +593,12 @@ def _handle_direct(
     kwargs: dict[str, Any] = {}
     if req.tools:
         kwargs["tools"] = req.tools
+    think = _resolve_think(engine, model, req)
+    if think is not None:
+        kwargs["think"] = think
+        req = req.model_copy(
+            update={"max_tokens": _think_max_tokens(think, req.max_tokens)}
+        )
     if bus:
         from openjarvis.telemetry.instrumented_engine import InstrumentedEngine
         from openjarvis.telemetry.wrapper import instrumented_generate
@@ -726,6 +755,16 @@ def _handle_agent(
         original_model = agent._model
         if model:
             agent._model = model
+        # [custom] Per-request think toggle, scoped like the model override
+        # above and restored in ``finally`` so the shared agent never leaks it.
+        think = _resolve_think(getattr(agent, "_engine", None), model, req)
+        has_opts = isinstance(getattr(agent, "_engine_options", None), dict)
+        original_options = dict(agent._engine_options) if has_opts else None
+        original_max_tokens = getattr(agent, "_max_tokens", None)
+        if think is not None and has_opts:
+            agent._engine_options["think"] = think
+            if isinstance(original_max_tokens, int):
+                agent._max_tokens = _think_max_tokens(think, original_max_tokens)
         try:
             if trace_store is not None:
                 from openjarvis.traces.collector import TraceCollector
@@ -736,6 +775,10 @@ def _handle_agent(
                 result = agent.run(input_text, context=ctx)
         finally:
             agent._model = original_model
+            if original_options is not None:
+                agent._engine_options = original_options
+            if isinstance(original_max_tokens, int):
+                agent._max_tokens = original_max_tokens
 
     usage = UsageInfo(
         prompt_tokens=result.metadata.get("prompt_tokens", 0),
@@ -1109,11 +1152,16 @@ async def _handle_stream(
                         model, messages, req.temperature, req.max_tokens
                     )
                 else:
+                    stream_kwargs: dict[str, Any] = {}
+                    think = _resolve_think(engine, model, req)
+                    if think is not None:
+                        stream_kwargs["think"] = think
                     token_iter = engine.stream(
                         messages,
                         model=model,
                         temperature=req.temperature,
-                        max_tokens=req.max_tokens,
+                        max_tokens=_think_max_tokens(think, req.max_tokens),
+                        **stream_kwargs,
                     )
             async for token in token_iter:
                 full_content += token

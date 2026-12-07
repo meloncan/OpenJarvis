@@ -18,7 +18,9 @@ from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import Conversation, Message, Role, ToolResult
 from openjarvis.engine._stubs import InferenceEngine
 
-_ALLOWED_ENGINE_OPTION_KEYS = frozenset({"num_ctx", "num_gpu"})
+# "think" [custom]: per-request toggle set by server/routes._handle_agent for
+# local Ollama models only.
+_ALLOWED_ENGINE_OPTION_KEYS = frozenset({"num_ctx", "num_gpu", "think"})
 
 
 @dataclass(slots=True)

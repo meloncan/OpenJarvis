@@ -12,6 +12,37 @@ used to add custom skills / tools / agents (e.g. macOS control: volume, YouTube/
    a clean mirror of `upstream/main`; never commit to `main`.
 3. Security-sensitive tools stay off unless deliberately enabled with restrictions
    (see "Security state" below).
+4. Mark every core edit with a `[custom]` comment so upstream merges are easy to review
+   (`git grep -n "\[custom\]"`), and list it under "Core changes" below.
+
+## Core changes on `custom` (keep this list current)
+
+### Think toggle — local Ollama models only (2026-12-07)
+
+Upstream hard-codes `think=False` for Ollama (`engine/ollama.py`, "thinking eats the
+budget"). qwen3.5:9b reasons much better with thinking on (multi-step math: wrong → right)
+but is ~10–20 s slower, so it is a per-message UI toggle, default **off**.
+
+| Layer | File | Change |
+|---|---|---|
+| UI | `frontend/src/components/Chat/InputArea.tsx` | "Think" pill next to Deep Research; shown only when the selected model has `owned_by === 'openjarvis'` (local) and Deep Research is off; sends `think` only for local models |
+| UI state | `frontend/src/lib/store.ts`, `frontend/src/lib/sse.ts` | `thinkMode` (not persisted, default off); `ChatRequest.think?` |
+| API | `src/openjarvis/server/models.py` | `ChatCompletionRequest.think: Optional[bool] = None` |
+| API | `src/openjarvis/server/routes.py` | `_resolve_think()` forwards only when `_engine_key_for_model()` is `ollama` (server is the gate; cloud never sees it); raises `max_tokens` to ≥ `_THINK_MIN_MAX_TOKENS` (8192) when on; applied in `_handle_agent` (scoped + restored on the shared agent, under the model lock), `_handle_direct`, `_handle_stream` |
+| Agent | `src/openjarvis/agents/_stubs.py` | `"think"` added to `_ALLOWED_ENGINE_OPTION_KEYS` |
+| Agent | `src/openjarvis/agents/orchestrator.py` | keeps the tool-call turn's `thinking` in `Message.metadata` |
+| Engine | `src/openjarvis/engine/ollama.py` | returns `result["thinking"]`; sends assistant `metadata["thinking"]` back as `thinking` |
+
+Why the thinking round-trip: with think on, dropping the tool-call turn's reasoning made
+qwen3.5 return an **empty answer** after the tool result ~1 in 3 times (A/B against raw
+Ollama). With the round-trip: 5/5 OK.
+
+Tests: `tests/server/test_think_toggle.py`, `tests/engine/test_ollama_thinking_roundtrip.py`,
+`tests/agents/test_orchestrator_thinking.py`. Only `orchestrator` carries thinking across
+tool turns; other agents (e.g. `native_react`) still drop it.
+
+Known pre-existing failures (not ours): `tests/engine/test_gemma_cpp.py::TestGemmaCppLive`
+(4 tests) fail without gemma.cpp weights, also on unmodified upstream.
 
 ## Install environment (as installed 2026-12-07)
 
