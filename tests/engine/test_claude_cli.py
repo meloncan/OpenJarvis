@@ -568,3 +568,21 @@ def test_calendar_write_adds_two_step_tools(fake, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     (tmp_path / "claude-cli.toml").write_text("enabled = true\ncalendar_write = true\n")
     assert cc.load_settings().calendar_write is False
+
+
+def test_mac_control_server_is_wired(fake):
+    settings, calls = fake
+    settings.mac_control = True
+    engine = cc.ClaudeCliEngine(settings)
+    asyncio.run(_collect(engine, _msgs(("user", "볼륨 올려줘")), "c"))
+    args = calls()[0]["args"]
+    config = json.loads(open(args[args.index("--mcp-config") + 1]).read())
+    assert list(config["mcpServers"]) == ["jarvis_mac"]
+    assert config["mcpServers"]["jarvis_mac"]["args"] == [
+        "-m",
+        "openjarvis.mcp.mac_stdio",
+    ]
+    allowed = args[args.index("--allowedTools") + 1].split(",")
+    assert [a for a in allowed if a.startswith("mcp__")] == [
+        f"mcp__jarvis_mac__{t}" for t in cc.MAC_TOOLS
+    ]

@@ -152,6 +152,17 @@ Changing events (2026-12-08): `claude-cli.toml` `calendar_write = true` exposes 
 - Scope: `calendar.events` (`connectors/oauth.py`), next to `calendar.readonly`, which `calendarList` needs. A 403 "insufficient scopes" returns the re-auth link.
 - Live check: add, then move to 16:00, then delete, each confirmed in the next message. Google shows the test event deleted.
 
+Mac mini control (2026-12-08): `src/openjarvis/mcp/mac_stdio.py`, enabled with `claude-cli.toml` `mac_control = true` (server `jarvis_mac`).
+- Tools:
+  - `get_volume`, `set_volume` (0–100), `change_volume` (±, default +10), `set_mute`. These use AppleScript `set volume` and need no permission.
+  - `play_youtube(query, kind=music|video)`: YouTube Data API search, key in `~/.openjarvis/secrets/youtube_api_key`. The first result opens in the existing YouTube tab (or a new one) in Chrome, as `music.youtube.com` for music.
+  - `playback(pause|play|next|previous|status|close)`: fixed JS snippets run in the YouTube tab.
+- No shell and no arbitrary commands. User values reach AppleScript only through `osascript` argv, and URLs are built from an 11-character id that has been validated.
+- One-time Mac setup for the Chrome tools:
+  1. macOS Automation permission for controlling Google Chrome.
+  2. Chrome → View → Developer → "Allow JavaScript from Apple Events".
+- Tests: `tests/mcp/test_mac_stdio.py` fakes osascript and the API. Live volume check: 33 → 35 → 33 via chat.
+
 Why not the claude.ai Google Calendar connector: headless `claude -p` loads claude.ai connectors only with user settings. That also loads every user plugin, hook and MCP server (one test request created a 260k-token cache). In `-p` mode the CLI does not wait for connectors either: they appeared only when slow, failing plugin servers delayed startup (tested 2026-12-08, CLI 2.1.339). This was not deterministic.
 
 qwen removed (2026-12-08): `ollama rm` of both models. `[intelligence] default_model = "claudecli:sonnet"`. Gmail was dropped from `auto-sync.toml`.

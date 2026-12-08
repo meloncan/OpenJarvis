@@ -95,6 +95,8 @@ class ClaudeCliSettings:
     # Also offer draft_event/draft_update/draft_delete + confirm_change
     # (two-step, server-enforced).
     calendar_write: bool = False
+    # Mac mini control MCP server (openjarvis.mcp.mac_stdio): volume, YouTube.
+    mac_control: bool = False
     persona_file: Optional[Path] = None
     work_dir: Path = field(default_factory=lambda: _config_dir() / "claude_cli")
 
@@ -129,6 +131,7 @@ def load_settings() -> ClaudeCliSettings:
     settings.calendar_write = settings.calendar and bool(
         data.get("calendar_write", False)
     )
+    settings.mac_control = bool(data.get("mac_control", False))
     if data.get("persona_file"):
         settings.persona_file = Path(str(data["persona_file"])).expanduser()
     return settings
@@ -167,26 +170,48 @@ def mcp_config_path(settings: ClaudeCliSettings) -> Path:
     return settings.work_dir / "mcp.json"
 
 
+MAC_SERVER = "jarvis_mac"
+MAC_TOOLS = (
+    "get_volume",
+    "set_volume",
+    "change_volume",
+    "set_mute",
+    "play_youtube",
+    "playback",
+)
+
+
+def _uses_mcp(settings: ClaudeCliSettings) -> bool:
+    return settings.calendar or settings.mac_control
+
+
 def write_mcp_config(settings: ClaudeCliSettings) -> Optional[Path]:
     """MCP servers handed to the CLI (only ours, via --strict-mcp-config)."""
-    if not settings.calendar:
+    if not _uses_mcp(settings):
         return None
-    env: Dict[str, str] = {}
+    base_env: Dict[str, str] = {}
     for key in ("OPENJARVIS_HOME", "OPENJARVIS_PUBLIC_URL"):
         if os.environ.get(key):
-            env[key] = os.environ[key]
-    if settings.calendar_write:
-        env["JARVIS_CALENDAR_WRITE"] = "1"
-    config = {
-        "mcpServers": {
-            CALENDAR_SERVER: {
-                "type": "stdio",
-                "command": sys.executable,
-                "args": ["-m", "openjarvis.mcp.calendar_stdio"],
-                "env": env,
-            }
+            base_env[key] = os.environ[key]
+    servers: Dict[str, Any] = {}
+    if settings.calendar:
+        env = dict(base_env)
+        if settings.calendar_write:
+            env["JARVIS_CALENDAR_WRITE"] = "1"
+        servers[CALENDAR_SERVER] = {
+            "type": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "openjarvis.mcp.calendar_stdio"],
+            "env": env,
         }
-    }
+    if settings.mac_control:
+        servers[MAC_SERVER] = {
+            "type": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "openjarvis.mcp.mac_stdio"],
+            "env": dict(base_env),
+        }
+    config = {"mcpServers": servers}
     path = mcp_config_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config, indent=1), encoding="utf-8")
@@ -199,6 +224,8 @@ def allowed_tools(settings: ClaudeCliSettings) -> List[str]:
         names += [f"mcp__{CALENDAR_SERVER}__{t}" for t in CALENDAR_TOOLS]
     if settings.calendar_write:
         names += [f"mcp__{CALENDAR_SERVER}__{t}" for t in CALENDAR_WRITE_TOOLS]
+    if settings.mac_control:
+        names += [f"mcp__{MAC_SERVER}__{t}" for t in MAC_TOOLS]
     return names
 
 
@@ -235,7 +262,7 @@ def build_args(
         "--permission-mode",
         "dontAsk",
     ]
-    if settings.calendar:
+    if _uses_mcp(settings):
         args += ["--mcp-config", str(mcp_config_path(settings))]
     if resume:
         args += ["--resume", resume]
