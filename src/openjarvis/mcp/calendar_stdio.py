@@ -6,15 +6,27 @@ live with the OAuth tokens from Data Sources
 (``~/.openjarvis/connectors/gcalendar.json``, scope ``calendar.readonly``),
 refreshing the access token when Google answers 401.
 
-Tools: ``list_calendars``, ``list_events``, ``search_events``. It has no
-write tools, and the token could not write anyway.
+Tools: ``list_calendars``, ``list_events``, ``search_events``. With
+``JARVIS_CALENDAR_WRITE=1`` it also offers ``draft_event`` / ``confirm_event``.
+Those add an event only in two steps the server enforces:
+
+1. ``draft_event`` validates and stores a draft, then returns it. It creates
+   nothing.
+2. ``confirm_event(draft_id)`` creates exactly the stored draft. It is refused
+   when the draft was made by this same server process. The CLI starts one
+   process per user turn, so confirmation always needs a new user message
+   (the user's "yes"). Drafts expire after 10 minutes.
+
+There are no update or delete tools.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
+import time
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
@@ -78,6 +90,53 @@ TOOLS: List[Dict[str, Any]] = [
 ]
 
 
+WRITE_TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "draft_event",
+        "description": (
+            "Step 1 of adding an event: validate and save a DRAFT. Nothing is "
+            "added to the calendar yet. Show the user the returned summary "
+            "(title, date, weekday, time) and ask them to confirm. Then STOP and "
+            "wait for their reply. A bare date (YYYY-MM-DD) for start makes an "
+            "all-day event. Default end: start + 1 hour (all-day: same day)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "start": {"type": "string", "description": "YYYY-MM-DD or ISO"},
+                "end": {"type": "string"},
+                "location": {"type": "string"},
+                "description": {"type": "string"},
+            },
+            "required": ["title", "start"],
+        },
+    },
+    {
+        "name": "confirm_event",
+        "description": (
+            "Step 2: add a previously drafted event to the calendar. Call this "
+            "only after the user explicitly confirmed the draft in a NEW "
+            "message. It is rejected in the same turn as draft_event."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"draft_id": {"type": "string"}},
+            "required": ["draft_id"],
+        },
+    },
+]
+
+DRAFT_TTL_S = 600
+# Identifies this server process. The CLI spawns one per turn, so a draft can
+# only be confirmed by a later turn.
+RUN_ID = secrets.token_hex(8)
+
+
+def write_enabled() -> bool:
+    return os.environ.get("JARVIS_CALENDAR_WRITE", "") == "1"
+
+
 class ToolError(Exception):
     """A user-facing tool failure (returned with ``isError: true``)."""
 
@@ -107,6 +166,17 @@ def _api_get(token: str, path: str, params: Optional[Dict[str, Any]] = None) -> 
     return resp.json()
 
 
+def _api_post(token: str, path: str, body: Dict[str, Any]) -> Any:
+    resp = httpx.post(
+        f"{_API}{path}",
+        headers={"Authorization": f"Bearer {token}"},
+        json=body,
+        timeout=20.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
 def _reauth_hint() -> str:
     base = os.environ.get("OPENJARVIS_PUBLIC_URL", "").rstrip("/")
     link = (
@@ -117,16 +187,35 @@ def _reauth_hint() -> str:
     return f"Google Calendar authorization expired or missing. Re-authorize: {link}"
 
 
-def _call(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+def _call(
+    path: str,
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    body: Optional[Dict[str, Any]] = None,
+) -> Any:
     from openjarvis.connectors.google_auth import call_with_refresh
 
     try:
+        if body is not None:
+            return call_with_refresh(_api_post, _credentials_path(), path, body)
         return call_with_refresh(_api_get, _credentials_path(), path, params)
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code if exc.response is not None else 0
-        if status in (400, 401, 403):
+        detail = ""
+        try:
+            detail = exc.response.json()["error"]["message"]
+        except Exception:  # noqa: BLE001
+            pass
+        if status == 401 or (
+            status == 403 and "insufficient" in detail.lower()
+        ):  # missing scope (e.g. write) also needs a new consent
             raise ToolError(f"{_reauth_hint()} (HTTP {status})") from None
-        raise ToolError(f"Google Calendar API error: HTTP {status}") from None
+        if status == 400 and body is None:
+            raise ToolError(f"{_reauth_hint()} (HTTP {status})") from None
+        raise ToolError(
+            f"Google Calendar API error: HTTP {status}"
+            + (f": {detail}" if detail else "")
+        ) from None
     except httpx.HTTPError as exc:
         raise ToolError(f"Google Calendar API unreachable: {exc}") from None
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
@@ -298,11 +387,156 @@ def tool_search_events(args: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+# -- adding events (two steps) ------------------------------------------------
+
+
+def _drafts_path():
+    from openjarvis.core.paths import get_config_dir
+
+    return get_config_dir() / "claude_cli" / "calendar_drafts.json"
+
+
+def _load_drafts() -> Dict[str, Any]:
+    try:
+        data = json.loads(_drafts_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    now = time.time()
+    return {
+        k: v
+        for k, v in data.items()
+        if isinstance(v, dict) and now - float(v.get("created", 0)) < DRAFT_TTL_S
+    }
+
+
+def _save_drafts(drafts: Dict[str, Any]) -> None:
+    path = _drafts_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(drafts, fh, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _when_text(event: Dict[str, Any]) -> str:
+    start, end = event["start"], event["end"]
+    if "date" in start:
+        first = date.fromisoformat(start["date"])
+        last = date.fromisoformat(end["date"]) - timedelta(days=1)
+        text = f"{first.isoformat()} ({_WEEKDAYS_KO[first.weekday()]}) all day"
+        if last > first:
+            text += f" – {last.isoformat()} ({_WEEKDAYS_KO[last.weekday()]})"
+        return text
+    s = datetime.fromisoformat(start["dateTime"])
+    e = datetime.fromisoformat(end["dateTime"])
+    text = f"{s:%Y-%m-%d} ({_WEEKDAYS_KO[s.weekday()]}) {s:%H:%M}–"
+    text += f"{e:%H:%M}" if e.date() == s.date() else f"{e:%Y-%m-%d %H:%M}"
+    return text
+
+
+def build_event(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Validated Google event body from draft_event arguments."""
+    title = str(args.get("title") or "").strip()
+    if not title:
+        raise ToolError("title is required")
+    raw_start = str(args.get("start") or "").strip()
+    if not raw_start:
+        raise ToolError("start is required")
+    tz_name = "Asia/Seoul"
+    body: Dict[str, Any] = {"summary": title[:200]}
+    if len(raw_start) == 10:  # all-day
+        first = parse_time(raw_start, default=datetime.now(tz=_local_tz())).date()
+        raw_end = str(args.get("end") or "").strip()
+        last = (
+            parse_time(raw_end, default=datetime.now(tz=_local_tz())).date()
+            if raw_end
+            else first
+        )
+        if last < first:
+            raise ToolError("end must not be before start")
+        body["start"] = {"date": first.isoformat()}
+        body["end"] = {"date": (last + timedelta(days=1)).isoformat()}  # exclusive
+        span = last - first
+    else:
+        start = parse_time(raw_start, default=datetime.now(tz=_local_tz()))
+        end = parse_time(args.get("end"), default=start + timedelta(hours=1))
+        if end <= start:
+            raise ToolError("end must be after start")
+        body["start"] = {"dateTime": start.isoformat(), "timeZone": tz_name}
+        body["end"] = {"dateTime": end.isoformat(), "timeZone": tz_name}
+        span = end - start
+    if span > timedelta(days=14):
+        raise ToolError("events longer than 14 days are not allowed")
+    for key in ("location", "description"):
+        value = str(args.get(key) or "").strip()
+        if value:
+            body[key] = value[:1000]
+    return body
+
+
+def tool_draft_event(args: Dict[str, Any]) -> Dict[str, Any]:
+    event = build_event(args)
+    drafts = _load_drafts()
+    draft_id = secrets.token_hex(4)
+    drafts[draft_id] = {"created": time.time(), "run": RUN_ID, "event": event}
+    _save_drafts(drafts)
+    return {
+        "draft_id": draft_id,
+        "status": "DRAFT ONLY - nothing was added. Ask the user to confirm.",
+        "title": event["summary"],
+        "when": _when_text(event),
+        **{k: event[k] for k in ("location", "description") if k in event},
+        "expires_in_minutes": DRAFT_TTL_S // 60,
+    }
+
+
+def tool_confirm_event(args: Dict[str, Any]) -> Dict[str, Any]:
+    draft_id = str(args.get("draft_id") or "").strip()
+    drafts = _load_drafts()
+    draft = drafts.get(draft_id)
+    if draft is None:
+        raise ToolError(
+            "Unknown or expired draft. Create a new draft_event and ask the user again."
+        )
+    if draft.get("run") == RUN_ID:
+        raise ToolError(
+            "Not confirmed yet: show the draft to the user and wait for their "
+            "explicit confirmation in their next message."
+        )
+    created = _call("/calendars/primary/events", body=draft["event"])
+    drafts.pop(draft_id, None)
+    _save_drafts(drafts)
+    return {
+        "status": "ADDED",
+        "title": created.get("summary"),
+        "when": _when_text(draft["event"]),
+        "event_id": created.get("id"),
+        "link": created.get("htmlLink"),
+    }
+
+
 HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "list_calendars": tool_list_calendars,
     "list_events": tool_list_events,
     "search_events": tool_search_events,
 }
+WRITE_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+    "draft_event": tool_draft_event,
+    "confirm_event": tool_confirm_event,
+}
+
+
+def _tools() -> List[Dict[str, Any]]:
+    return TOOLS + (WRITE_TOOLS if write_enabled() else [])
+
+
+def _handler(name: str) -> Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]:
+    if name in HANDLERS:
+        return HANDLERS[name]
+    if write_enabled():
+        return WRITE_HANDLERS.get(name)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -332,11 +566,11 @@ def handle(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": _tools()})
     if method == "tools/call":
         params = message.get("params") or {}
         name = params.get("name")
-        handler = HANDLERS.get(str(name))
+        handler = _handler(str(name))
         if handler is None:
             return {
                 "jsonrpc": "2.0",

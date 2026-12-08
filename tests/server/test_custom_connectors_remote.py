@@ -75,6 +75,8 @@ def test_google_scopes_are_read_only():
 
     assert "https://www.googleapis.com/auth/gmail.readonly" in GOOGLE_ALL_SCOPES
     assert "https://www.googleapis.com/auth/calendar.readonly" in GOOGLE_ALL_SCOPES
+    # events only (two-step add); never full calendar or mail modify
+    assert "https://www.googleapis.com/auth/calendar.events" in GOOGLE_ALL_SCOPES
     assert not any(s.endswith(("gmail.modify", "/calendar")) for s in GOOGLE_ALL_SCOPES)
 
 

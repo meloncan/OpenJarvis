@@ -544,3 +544,25 @@ def test_calendar_off_by_default(fake, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     (tmp_path / "claude-cli.toml").write_text("enabled = true\ncalendar = true\n")
     assert cc.load_settings().calendar is True
+
+
+def test_calendar_write_adds_two_step_tools(fake, tmp_path, monkeypatch):
+    settings, calls = fake
+    settings.calendar = True
+    settings.calendar_write = True
+    engine = cc.ClaudeCliEngine(settings)
+    asyncio.run(_collect(engine, _msgs(("user", "내일 3시 치과 추가")), "c"))
+    args = calls()[0]["args"]
+    allowed = args[args.index("--allowedTools") + 1].split(",")
+    assert allowed[-2:] == [
+        "mcp__jarvis_calendar__draft_event",
+        "mcp__jarvis_calendar__confirm_event",
+    ]
+    config = json.loads(open(args[args.index("--mcp-config") + 1]).read())
+    assert (
+        config["mcpServers"]["jarvis_calendar"]["env"]["JARVIS_CALENDAR_WRITE"] == "1"
+    )
+    # calendar_write without calendar stays off
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+    (tmp_path / "claude-cli.toml").write_text("enabled = true\ncalendar_write = true\n")
+    assert cc.load_settings().calendar_write is False

@@ -93,7 +93,7 @@ Known limits:
 | `src/openjarvis/server/connectors_router.py` | `_oauth_callback_url()`: `OPENJARVIS_PUBLIC_URL` env overrides the OAuth redirect base (behind Vite's `changeOrigin` proxy the server only sees `localhost:8000`, so consent opened on the iPad never came back). Opt-in auto-sync: `start_auto_sync()` + `load_auto_sync_settings()` read `~/.openjarvis/auto-sync.toml` (`interval_minutes`, `connectors` allowlist; no file = off) |
 | `src/openjarvis/server/app.py` | starts/stops the auto-sync thread on app startup/shutdown |
 | `src/openjarvis/tools/digest_collect.py` | `_format_gcalendar` adds the date (`2026-12-11 (Fri) 12:00 AM`); with time only, the model could not tell which upcoming events were "this week" |
-| `src/openjarvis/connectors/oauth.py` | `GOOGLE_ALL_SCOPES` read-only: `gmail.readonly`, `calendar.readonly` (upstream: `gmail.modify`, `calendar` for the proactive agent's trash/archive/accept, which therefore won't work here) |
+| `src/openjarvis/connectors/oauth.py` | `GOOGLE_ALL_SCOPES`: `gmail.readonly`, `calendar.readonly` + `calendar.events` (add events via the two-step tools). Upstream asks for `gmail.modify` and full `calendar` for the proactive agent's trash/archive/accept, which therefore won't work here |
 
 Tests: `tests/server/test_custom_connectors_remote.py`; `tests/connectors/test_gmail.py` scope assertion updated.
 Pre-existing failure (not ours): `tests/connectors/test_new_connectors_live.py` (needs real Oura credentials).
@@ -143,6 +143,12 @@ Calendar (2026-12-08): `src/openjarvis/mcp/calendar_stdio.py` is a small read-on
 - Events carry a Korean `weekday`, because the model got weekdays wrong when it computed them itself.
 - Auth failures return the re-auth link (Testing-mode tokens expire every 7 days).
 - Tests: `tests/mcp/test_calendar_stdio.py` and `test_calendar_mcp_*` in `tests/engine/test_claude_cli.py`.
+
+Adding events (2026-12-08): `claude-cli.toml` `calendar_write = true` exposes `draft_event` and `confirm_event` (the MCP env sets `JARVIS_CALENDAR_WRITE=1`).
+- `draft_event` validates the event and stores it in `~/.openjarvis/claude_cli/calendar_drafts.json` (0600, 10-minute TTL). It creates nothing.
+- `confirm_event(draft_id)` posts exactly the stored body. It is refused when the draft came from the same server process. The CLI spawns one MCP process per user turn, so the user's "yes" must arrive in a new message.
+- There are no update or delete tools.
+- The scope adds `calendar.events` (`connectors/oauth.py`), next to `calendar.readonly`, which `calendarList` needs. A 403 "insufficient scopes" returns the re-auth link.
 
 Why not the claude.ai Google Calendar connector: headless `claude -p` loads claude.ai connectors only with user settings. That also loads every user plugin, hook and MCP server (one test request created a 260k-token cache). In `-p` mode the CLI does not wait for connectors either: they appeared only when slow, failing plugin servers delayed startup (tested 2026-12-08, CLI 2.1.339). This was not deterministic.
 

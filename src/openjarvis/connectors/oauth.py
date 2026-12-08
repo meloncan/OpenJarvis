@@ -59,10 +59,13 @@ GOOGLE_ALL_SCOPES: List[str] = [
     "email",
     "profile",
     "https://www.googleapis.com/auth/drive.readonly",
-    # [custom] read-only. Upstream asks for calendar + gmail.modify so the
-    # proactive agent can accept events and trash/archive mail; this fork
-    # only reads (search + digest), so it never holds write access.
+    # [custom] Upstream asks for calendar + gmail.modify so the proactive
+    # agent can accept events and trash/archive mail. This fork reads
+    # calendars and mail, and may only add events (calendar.events, used by
+    # the two-step draft/confirm tools). Calendar settings and sharing stay
+    # out of reach.
     "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/contacts.readonly",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/tasks.readonly",

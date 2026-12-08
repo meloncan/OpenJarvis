@@ -209,3 +209,150 @@ def test_stdio_loop(tmp_path):
     lines = [json.loads(line) for line in proc.stdout.splitlines()]
     assert [r.get("id") for r in lines] == [1, 2, None]
     assert lines[2]["error"]["code"] == -32700
+
+
+# ---------------------------------------------------------------------------
+# Adding events: draft -> (new turn) -> confirm
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def writable(creds, monkeypatch):
+    monkeypatch.setenv("JARVIS_CALENDAR_WRITE", "1")
+    return creds
+
+
+def _tool_names():
+    resp = cal.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    return {t["name"] for t in resp["result"]["tools"]}
+
+
+def test_write_tools_only_when_enabled(creds, monkeypatch):
+    monkeypatch.delenv("JARVIS_CALENDAR_WRITE", raising=False)
+    assert "draft_event" not in _tool_names()
+    unknown = cal.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "confirm_event", "arguments": {"draft_id": "x"}},
+        }
+    )
+    assert unknown["error"]["code"] == -32602  # unknown tool
+    monkeypatch.setenv("JARVIS_CALENDAR_WRITE", "1")
+    assert {"draft_event", "confirm_event"} <= _tool_names()
+    assert not {"update_event", "delete_event"} & _tool_names()
+
+
+def test_draft_adds_nothing_and_confirm_needs_a_new_turn(
+    writable, respx_mock, monkeypatch
+):
+    post = respx_mock.post(f"{API}/calendars/primary/events").mock(
+        return_value=httpx.Response(
+            200, json={"id": "ev1", "summary": "치과", "htmlLink": "https://cal/ev1"}
+        )
+    )
+    is_error, draft = _call(
+        "draft_event",
+        {"title": "치과", "start": "2026-12-09T15:00", "location": "강남"},
+    )
+    assert not is_error
+    assert draft["when"] == "2026-12-09 (수) 15:00–16:00"  # default 1 hour
+    assert "nothing was added" in draft["status"]
+    assert not post.called
+    drafts_file = writable.parent.parent / "claude_cli" / "calendar_drafts.json"
+    assert oct(drafts_file.stat().st_mode & 0o777) == "0o600"
+
+    # Same process (= same CLI turn): refused.
+    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    assert is_error and "wait for their explicit confirmation" in text
+    assert not post.called
+
+    # Next turn = a new server process.
+    monkeypatch.setattr(cal, "RUN_ID", "next-turn")
+    is_error, added = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    assert not is_error and added["status"] == "ADDED"
+    body = json.loads(post.calls[0].request.content)
+    assert body == {
+        "summary": "치과",
+        "start": {"dateTime": "2026-12-09T15:00:00+09:00", "timeZone": "Asia/Seoul"},
+        "end": {"dateTime": "2026-12-09T16:00:00+09:00", "timeZone": "Asia/Seoul"},
+        "location": "강남",
+    }
+    # One draft, one event.
+    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    assert is_error and "Unknown or expired draft" in text
+    assert post.call_count == 1
+
+
+def test_all_day_draft_uses_exclusive_end(writable):
+    _, draft = _call(
+        "draft_event", {"title": "휴가", "start": "2026-12-24", "end": "2026-12-26"}
+    )
+    assert draft["when"] == "2026-12-24 (목) all day – 2026-12-26 (토)"
+    stored = json.loads(
+        (writable.parent.parent / "claude_cli" / "calendar_drafts.json").read_text()
+    )[draft["draft_id"]]["event"]
+    assert stored["start"] == {"date": "2026-12-24"}
+    assert stored["end"] == {"date": "2026-12-27"}
+
+
+def test_drafts_expire(writable, monkeypatch):
+    _, draft = _call("draft_event", {"title": "x", "start": "2026-12-09T09:00"})
+    monkeypatch.setattr(cal, "RUN_ID", "later")
+    real_time = cal.time.time
+    monkeypatch.setattr(cal.time, "time", lambda: real_time() + cal.DRAFT_TTL_S + 1)
+    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    assert is_error and "expired" in text
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ({"title": "", "start": "2026-12-09"}, "title is required"),
+        (
+            {"title": "x", "start": "2026-12-09T10:00", "end": "2026-12-09T09:00"},
+            "end must be after",
+        ),
+        (
+            {"title": "x", "start": "2026-12-09", "end": "2026-12-01"},
+            "must not be before",
+        ),
+        (
+            {"title": "x", "start": "2026-12-01", "end": "2026-12-31"},
+            "longer than 14 days",
+        ),
+    ],
+)
+def test_draft_validation(writable, args, message):
+    is_error, text = _call("draft_event", args)
+    assert is_error and message in text
+
+
+def test_confirm_without_write_scope_asks_for_reauth(writable, respx_mock, monkeypatch):
+    respx_mock.post(f"{API}/calendars/primary/events").mock(
+        return_value=httpx.Response(
+            403,
+            json={
+                "error": {"message": "Request had insufficient authentication scopes."}
+            },
+        )
+    )
+    _, draft = _call("draft_event", {"title": "x", "start": "2026-12-09T09:00"})
+    monkeypatch.setattr(cal, "RUN_ID", "later")
+    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    assert is_error and "authorization expired" in text and "oauth/start" in text
+
+
+def test_api_validation_error_is_not_reported_as_auth(
+    writable, respx_mock, monkeypatch
+):
+    respx_mock.post(f"{API}/calendars/primary/events").mock(
+        return_value=httpx.Response(
+            400, json={"error": {"message": "Invalid start time."}}
+        )
+    )
+    _, draft = _call("draft_event", {"title": "x", "start": "2026-12-09T09:00"})
+    monkeypatch.setattr(cal, "RUN_ID", "later")
+    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    assert is_error and text.endswith("HTTP 400: Invalid start time.")

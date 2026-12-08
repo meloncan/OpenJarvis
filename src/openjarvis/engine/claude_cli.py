@@ -92,6 +92,8 @@ class ClaudeCliSettings:
     tools: Tuple[str, ...] = ("WebSearch", "WebFetch")
     # Read-only Google Calendar MCP server (openjarvis.mcp.calendar_stdio).
     calendar: bool = False
+    # Also offer draft_event/confirm_event (two-step add, server-enforced).
+    calendar_write: bool = False
     persona_file: Optional[Path] = None
     work_dir: Path = field(default_factory=lambda: _config_dir() / "claude_cli")
 
@@ -123,6 +125,9 @@ def load_settings() -> ClaudeCliSettings:
     if "tools" in data:
         settings.tools = tuple(str(t).strip() for t in data["tools"] if str(t).strip())
     settings.calendar = bool(data.get("calendar", False))
+    settings.calendar_write = settings.calendar and bool(
+        data.get("calendar_write", False)
+    )
     if data.get("persona_file"):
         settings.persona_file = Path(str(data["persona_file"])).expanduser()
     return settings
@@ -154,6 +159,7 @@ def child_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
 
 CALENDAR_SERVER = "jarvis_calendar"
 CALENDAR_TOOLS = ("list_calendars", "list_events", "search_events")
+CALENDAR_WRITE_TOOLS = ("draft_event", "confirm_event")
 
 
 def mcp_config_path(settings: ClaudeCliSettings) -> Path:
@@ -168,6 +174,8 @@ def write_mcp_config(settings: ClaudeCliSettings) -> Optional[Path]:
     for key in ("OPENJARVIS_HOME", "OPENJARVIS_PUBLIC_URL"):
         if os.environ.get(key):
             env[key] = os.environ[key]
+    if settings.calendar_write:
+        env["JARVIS_CALENDAR_WRITE"] = "1"
     config = {
         "mcpServers": {
             CALENDAR_SERVER: {
@@ -188,6 +196,8 @@ def allowed_tools(settings: ClaudeCliSettings) -> List[str]:
     names = list(settings.tools)
     if settings.calendar:
         names += [f"mcp__{CALENDAR_SERVER}__{t}" for t in CALENDAR_TOOLS]
+    if settings.calendar_write:
+        names += [f"mcp__{CALENDAR_SERVER}__{t}" for t in CALENDAR_WRITE_TOOLS]
     return names
 
 
