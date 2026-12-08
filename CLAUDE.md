@@ -105,6 +105,7 @@ Google OAuth client: "Web application", redirect URIs `https://<host>.<tailnet>.
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.
+  The real hostname is intentionally kept out of this public repo. To see it, run `tailscale serve status`.
   HTTPS certificates are on and Funnel is **off**.
 - HTTPS is required for browser mic access, so plain `http://100.x` will not work on the iPad.
 - Status: `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve status`.
