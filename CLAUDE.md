@@ -92,6 +92,7 @@ Known limits:
 |---|---|
 | `src/openjarvis/server/connectors_router.py` | `_oauth_callback_url()`: `OPENJARVIS_PUBLIC_URL` env overrides the OAuth redirect base (behind Vite's `changeOrigin` proxy the server only sees `localhost:8000`, so consent opened on the iPad never came back). Opt-in auto-sync: `start_auto_sync()` + `load_auto_sync_settings()` read `~/.openjarvis/auto-sync.toml` (`interval_minutes`, `connectors` allowlist; no file = off) |
 | `src/openjarvis/server/app.py` | starts/stops the auto-sync thread on app startup/shutdown |
+| `src/openjarvis/tools/digest_collect.py` | `_format_gcalendar` adds the date (`2026-12-11 (Fri) 12:00 AM`); with time only, the model could not tell which upcoming events were "this week" |
 | `src/openjarvis/connectors/oauth.py` | `GOOGLE_ALL_SCOPES` read-only: `gmail.readonly`, `calendar.readonly` (upstream: `gmail.modify`, `calendar` for the proactive agent's trash/archive/accept, which therefore won't work here) |
 
 Tests: `tests/server/test_custom_connectors_remote.py`; `tests/connectors/test_gmail.py` scope assertion updated.

@@ -250,7 +250,11 @@ def _format_notion(doc: Document) -> str:
 def _format_gcalendar(doc: Document) -> str:
     """Format a Google Calendar event document."""
     title = doc.title or "(No title)"
+    # [custom] include the date: upcoming events span months, and with only
+    # "12:00 AM" the model could not tell which ones fall in "this week".
     time_str = _format_time(doc.timestamp)
+    if hasattr(doc.timestamp, "strftime"):
+        time_str = f"{doc.timestamp:%Y-%m-%d (%a)} {time_str}"
     # Try to extract duration from content
     duration_match = (
         re.search(r"When:\s*(.+?)$", doc.content, re.MULTILINE) if doc.content else None
