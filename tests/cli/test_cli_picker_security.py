@@ -155,7 +155,8 @@ class TestAgentEngineOptionsIsolation:
             "m",
             engine_options={"num_ctx": 8192, "evil": "payload"},
         )
-        assert _ALLOWED_ENGINE_OPTION_KEYS == frozenset({"num_ctx", "num_gpu"})
+        # [custom] "think" is allowed for the Think toggle (bool, local Ollama only).
+        assert _ALLOWED_ENGINE_OPTION_KEYS == frozenset({"num_ctx", "num_gpu", "think"})
         agent._generate([Message(role=Role.USER, content="hi")])
         call_kwargs = engine.generate.call_args[1]
         assert "evil" not in call_kwargs
