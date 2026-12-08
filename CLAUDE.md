@@ -78,6 +78,9 @@ STT model: `base` (~0.3 s per command). `small` (927 MB, already cached) takes ~
 Known limits:
 - The model is English-trained: "Hey Travis" also scores 0.94, and a Korean-TTS
   "헤이 자비스" only scored 0.29. Tune the threshold on the real voice; the status line shows the score.
+- Quiet voices: the wake model scores the same at −40 dB in clean audio (it is volume-invariant), and
+  Whisper transcribes −30 dB fine. The command endpointer was the bottleneck, so the speech
+  threshold is now 2.5× the noise floor, minimum RMS 80 (was 3× and 200, in `audio.ts` `NoiseFloor`).
 - iOS: the page must stay in the foreground with the screen on. Turning the toggle on must
   be a tap, because of the audio policy.
 

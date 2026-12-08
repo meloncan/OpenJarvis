@@ -53,9 +53,13 @@ export class NoiseFloor {
     this.value = level < this.value ? level : this.value + (level - this.value) * 0.01;
   }
 
-  /** RMS level that counts as speech. */
+  /**
+   * RMS level that counts as speech. [custom] Tuned for quiet voices on the
+   * iPad: 2.5x the room noise, floor 80 (was 3x / 200, which treated a soft
+   * voice at RMS ~150 as silence and dropped the command).
+   */
   threshold(): number {
-    return Math.max(this.value * 3, 200);
+    return Math.max(this.value * 2.5, 80);
   }
 }
 

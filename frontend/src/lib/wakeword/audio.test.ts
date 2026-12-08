@@ -57,7 +57,18 @@ describe('NoiseFloor', () => {
     expect(nf.value).toBe(100);
     nf.update(5000);
     expect(nf.value).toBeLessThan(200);
-    expect(nf.threshold()).toBeGreaterThanOrEqual(200);
+    expect(nf.threshold()).toBeGreaterThanOrEqual(80);
+  });
+
+  it('counts a soft voice in a quiet room as speech', () => {
+    const nf = new NoiseFloor();
+    for (let i = 0; i < 50; i++) nf.update(30); // quiet room
+    const ep = new Endpointer({ threshold: nf.threshold(), frameMs: 80, silenceMs: 800 });
+    for (let i = 0; i < 10; i++) expect(ep.push(150)).toBe('continue'); // soft speech
+    expect(ep.heardSpeech).toBe(true);
+    let r = 'continue';
+    for (let i = 0; i < 10 && r === 'continue'; i++) r = ep.push(30);
+    expect(r).toBe('end');
   });
 });
 
