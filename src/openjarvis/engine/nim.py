@@ -287,6 +287,11 @@ class NIMEngine(InferenceEngine):
         return [m["id"] for m in data.get("data", [])]
 
     def health(self) -> bool:
+        # [custom] NVIDIA's hosted catalog answers /models without a key, so the
+        # engine looked healthy and flooded the model picker with ~25 models
+        # that all fail. A hosted endpoint only counts with NIM_API_KEY.
+        if self.is_cloud and not self._api_key:
+            return False
         try:
             resp = self._client.get(
                 f"{self._api_prefix}/health/ready",

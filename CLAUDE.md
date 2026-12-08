@@ -138,6 +138,10 @@ Limits:
 - OpenJarvis tools (Gmail/Calendar `knowledge_search`/`digest_collect`, calculator) are not available on this path; exposing them over MCP is the planned next step.
 - If a chat switches between qwen and Claude, the CLI session does not see the turns qwen answered.
 
+### Hosted NIM hidden without a key (2026-12-08)
+
+`src/openjarvis/engine/nim.py` `health()` returns False for a hosted (cloud) endpoint when `NIM_API_KEY` is unset. NVIDIA's public catalog answers `/v1/models` without a key, so about 25 unusable NIM models filled the picker. Test: `tests/engine/test_nim.py`.
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.

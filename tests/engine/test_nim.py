@@ -168,7 +168,9 @@ async def test_non_gateway_status_is_preserved(respx_mock, status, method) -> No
         engine.close()
 
 
-def test_health_falls_back_to_models(respx_mock) -> None:
+def test_health_falls_back_to_models(respx_mock, monkeypatch) -> None:
+    # [custom] a hosted endpoint is only healthy with a key
+    monkeypatch.setenv("NIM_API_KEY", "nvapi-test")
     respx_mock.get(f"{_HOST}/v1/health/ready").mock(return_value=httpx.Response(404))
     models = respx_mock.get(f"{_HOST}/v1/models").mock(
         return_value=httpx.Response(200, json={"data": []})
@@ -219,3 +221,15 @@ class TestCloudReporting:
         monkeypatch.setenv("NIM_HOST", "http://localhost:9000")
 
         assert NIMEngine().is_cloud is False
+
+
+def test_hosted_endpoint_without_key_is_unhealthy(respx_mock, monkeypatch) -> None:
+    """[custom] NVIDIA's catalog lists models without a key; don't advertise them."""
+    monkeypatch.delenv("NIM_API_KEY", raising=False)
+    models = respx_mock.get(f"{_HOST}/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "x"}]})
+    )
+    engine = NIMEngine(host=_HOST)
+    assert engine.health() is False
+    assert not models.called
+    engine.close()
