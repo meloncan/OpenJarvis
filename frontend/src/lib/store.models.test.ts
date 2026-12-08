@@ -63,31 +63,31 @@ describe('setModels', () => {
   });
 
   // [custom] startup default
-  it('selects claudecli:sonnet on startup when the server offers it', async () => {
+  it('selects claudecli:haiku on startup when the server offers it', async () => {
     const { useAppStore } = await import('./store');
     useAppStore.getState().setSelectedModel('');
     useAppStore.getState().setModels([
-      model('qwen3.5:9b'),
       model('claudecli:sonnet'),
+      model('claudecli:haiku'),
       model('claudecli:opus'),
     ]);
-    expect(useAppStore.getState().selectedModel).toBe('claudecli:sonnet');
+    expect(useAppStore.getState().selectedModel).toBe('claudecli:haiku');
   });
 
-  it('falls back to the first chat model without claudecli', async () => {
+  it('falls back to the first chat model without claudecli:haiku', async () => {
     const { useAppStore } = await import('./store');
     useAppStore.getState().setSelectedModel('');
     useAppStore.getState().setModels([model('qwen3.5:9b'), model('qwen3.5:4b')]);
     expect(useAppStore.getState().selectedModel).toBe('qwen3.5:9b');
   });
 
-  it('keeps an explicit Settings default over claudecli:sonnet', async () => {
+  it('keeps an explicit Settings default over claudecli:haiku', async () => {
     const { preferredChatModel } = await import('./store');
-    expect(preferredChatModel(['qwen3.5:9b', 'claudecli:sonnet'], 'qwen3.5:9b')).toBe(
-      'qwen3.5:9b',
+    expect(preferredChatModel(['claudecli:haiku', 'claudecli:opus'], 'claudecli:opus')).toBe(
+      'claudecli:opus',
     );
-    expect(preferredChatModel(['qwen3.5:9b', 'claudecli:sonnet'], '')).toBe(
-      'claudecli:sonnet',
+    expect(preferredChatModel(['claudecli:sonnet', 'claudecli:haiku'], '')).toBe(
+      'claudecli:haiku',
     );
     expect(preferredChatModel(['qwen3.5:9b'], '')).toBeUndefined();
   });

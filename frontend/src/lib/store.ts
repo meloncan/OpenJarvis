@@ -122,7 +122,7 @@ interface Settings {
  * default. Falls back to the first chat model when the server doesn't offer it
  * (e.g. claude_cli disabled).
  */
-export const DEFAULT_CHAT_MODEL = 'claudecli:sonnet';
+export const DEFAULT_CHAT_MODEL = 'claudecli:haiku';
 
 /** [custom] The model to select on startup: Settings default, else DEFAULT_CHAT_MODEL. */
 export function preferredChatModel(

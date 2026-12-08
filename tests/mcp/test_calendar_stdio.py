@@ -121,16 +121,16 @@ def test_list_events_queries_every_calendar_and_formats(creds, respx_mock):
     is_error, data = _call("list_events", {"start": "2026-12-08", "end": "2026-12-14"})
     assert not is_error
     assert [e["title"] for e in data["events"]] == ["회의", "송년회"]  # by start
-    assert data["events"][0]["weekday"] == "수"  # 2026-12-09
+    assert data["events"][0]["when"] == "2026-12-09 (수) 10:00–11:00"
+    # all-day: inclusive, pre-formatted (Haiku shifted raw exclusive ends a day)
     assert data["events"][1] == {
         "title": "송년회",
-        "start": "2026-12-11",
-        "end": "2026-12-12",
+        "when": "2026-12-11 (금) 종일",
+        "date": "2026-12-11",
         "all_day": True,
         "calendar": "me@example.com",
-        "weekday": "금",
-        "note": "all-day; end date is exclusive",
     }
+    assert data["events"][0]["location"] == "본사"
     assert data["range"] == {
         "start": "2026-12-08T00:00:00+09:00",
         "end": "2026-12-15T00:00:00+09:00",  # bare end date includes that day
@@ -293,7 +293,7 @@ def test_all_day_draft_uses_exclusive_end(writable):
     _, draft = _call(
         "draft_event", {"title": "휴가", "start": "2026-12-24", "end": "2026-12-26"}
     )
-    assert draft["when"] == "2026-12-24 (목) all day – 2026-12-26 (토)"
+    assert draft["when"] == "2026-12-24 (목) 종일 – 2026-12-26 (토)"
     stored = json.loads(
         (writable.parent.parent / "claude_cli" / "calendar_drafts.json").read_text()
     )[draft["draft_id"]]["body"]

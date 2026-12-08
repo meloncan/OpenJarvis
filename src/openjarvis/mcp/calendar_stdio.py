@@ -319,32 +319,25 @@ def _calendars() -> List[Dict[str, Any]]:
 _WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
 
 
-def _weekday(start: Optional[str]) -> Optional[str]:
-    """Korean weekday of an event start (the model got weekdays wrong before)."""
-    if not start:
-        return None
-    try:
-        return _WEEKDAYS_KO[date.fromisoformat(start[:10]).weekday()]
-    except ValueError:
-        return None
-
-
 def _event_view(
     event: Dict[str, Any], calendar_name: str, *, editable: bool = False
 ) -> Dict[str, Any]:
+    """Compact event for the model.
+
+    ``when`` is pre-formatted with the date, the Korean weekday and the time,
+    and all-day end dates are made inclusive. Raw Google fields (exclusive
+    all-day end, ISO offsets) made smaller models (Haiku) shift all-day events
+    by a day.
+    """
     start = event.get("start", {})
-    end = event.get("end", {})
     all_day = "date" in start and "dateTime" not in start
     view: Dict[str, Any] = {
         "title": event.get("summary") or "(no title)",
-        "start": start.get("dateTime") or start.get("date"),
-        "end": end.get("dateTime") or end.get("date"),
+        "when": _when_text(event) if event.get("end") else str(start),
+        "date": (start.get("date") or start.get("dateTime", ""))[:10],
         "all_day": all_day,
         "calendar": calendar_name,
     }
-    weekday = _weekday(view["start"])
-    if weekday:
-        view["weekday"] = weekday
     if event.get("location"):
         view["location"] = event["location"]
     if event.get("description"):
@@ -352,9 +345,6 @@ def _event_view(
     attendees = [a.get("email") for a in event.get("attendees", []) if a.get("email")]
     if attendees:
         view["attendees"] = attendees[:10]
-    if all_day:
-        # Google's all-day end date is exclusive.
-        view["note"] = "all-day; end date is exclusive"
     if editable and event.get("id"):
         view["event_id"] = event["id"]
         if event.get("recurringEventId"):
@@ -400,7 +390,7 @@ def _events(
             for e in data.get("items", [])
             if e.get("status") != "cancelled"
         ]
-    events.sort(key=lambda e: str(e["start"]))
+    events.sort(key=lambda e: (e["date"], e["when"]))
     return {
         "range": {"start": start.isoformat(), "end": end.isoformat()},
         "count": min(len(events), max_results),
@@ -499,7 +489,7 @@ def _when_text(event: Dict[str, Any]) -> str:
     if "date" in start:
         first = date.fromisoformat(start["date"])
         last = date.fromisoformat(end["date"]) - timedelta(days=1)
-        text = f"{first.isoformat()} ({_WEEKDAYS_KO[first.weekday()]}) all day"
+        text = f"{first.isoformat()} ({_WEEKDAYS_KO[first.weekday()]}) 종일"
         if last > first:
             text += f" – {last.isoformat()} ({_WEEKDAYS_KO[last.weekday()]})"
         return text
