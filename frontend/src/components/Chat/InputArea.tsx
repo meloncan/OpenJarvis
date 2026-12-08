@@ -590,6 +590,10 @@ export function InputArea() {
     : 'Say “Hey Jarvis”';
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // [custom] Korean/Japanese IME: Enter while a syllable is still being
+    // composed only commits it. Sending then clears the box mid-composition,
+    // which leaves the IME out of sync ("가사" typed next comes out "ㄱㅏ사").
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
@@ -700,7 +704,10 @@ export function InputArea() {
           rows={1}
           className="flex-1 bg-transparent outline-none resize-none text-sm leading-relaxed"
           style={{ color: 'var(--color-text)', maxHeight: '200px' }}
-          disabled={streamState.isStreaming || modelLoading}
+          // [custom] stay enabled while a reply streams (sendMessage already
+          // refuses to send then): disabling drops focus, and on iPad Safari the
+          // hardware-keyboard IME restarts in a broken state when focus returns.
+          disabled={modelLoading}
         />
         {isCurrentChatStreaming ? (
           <button
