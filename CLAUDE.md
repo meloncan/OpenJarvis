@@ -86,6 +86,21 @@ Known limits:
 
 `frontend/vite.config.ts`: `allowedHosts: ['.ts.net']` lets Tailscale Serve reach the Vite dev server.
 
+### Google Data Sources from the iPad + auto-sync (2026-12-08)
+
+| File | Change |
+|---|---|
+| `src/openjarvis/server/connectors_router.py` | `_oauth_callback_url()`: `OPENJARVIS_PUBLIC_URL` env overrides the OAuth redirect base (behind Vite's `changeOrigin` proxy the server only sees `localhost:8000`, so consent opened on the iPad never came back). Opt-in auto-sync: `start_auto_sync()` + `load_auto_sync_settings()` read `~/.openjarvis/auto-sync.toml` (`interval_minutes`, `connectors` allowlist; no file = off) |
+| `src/openjarvis/server/app.py` | starts/stops the auto-sync thread on app startup/shutdown |
+| `src/openjarvis/connectors/oauth.py` | `GOOGLE_ALL_SCOPES` read-only: `gmail.readonly`, `calendar.readonly` (upstream: `gmail.modify`, `calendar` for the proactive agent's trash/archive/accept, which therefore won't work here) |
+
+Tests: `tests/server/test_custom_connectors_remote.py`; `tests/connectors/test_gmail.py` scope assertion updated.
+Pre-existing failure (not ours): `tests/connectors/test_new_connectors_live.py` (needs real Oura credentials).
+
+User config: `[tools] enabled` += `knowledge_search` (search synced data in `~/.openjarvis/knowledge.db`), `digest_collect` (live read of the last N hours from Gmail/Calendar). `~/.openjarvis/auto-sync.toml` = gcalendar + gmail every 15 min.
+The server must be started with `OPENJARVIS_PUBLIC_URL=https://<host>.<tailnet>.ts.net` **only while connecting** a Google account. Token refresh does not use the redirect URI.
+Google OAuth client: "Web application", redirect URIs `https://<host>.<tailnet>.ts.net/v1/connectors/{gcalendar,gmail}/oauth/callback`.
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.

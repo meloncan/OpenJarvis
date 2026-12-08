@@ -477,7 +477,20 @@ def create_app(
     app.include_router(router)
     app.include_router(dashboard_router)
     app.include_router(comparison_router)
-    app.include_router(create_connectors_router())
+    connectors_router = create_connectors_router()
+    app.include_router(connectors_router)
+
+    # [custom] opt-in periodic connector sync (~/.openjarvis/auto-sync.toml)
+    @app.on_event("startup")
+    async def _start_connector_auto_sync() -> None:
+        app.state.connector_auto_sync = connectors_router.start_auto_sync()
+
+    @app.on_event("shutdown")
+    async def _stop_connector_auto_sync() -> None:
+        stop = getattr(app.state, "connector_auto_sync", None)
+        if stop is not None:
+            stop.set()
+
     app.include_router(create_digest_router())
     app.include_router(upload_router)
     app.include_router(research_router)

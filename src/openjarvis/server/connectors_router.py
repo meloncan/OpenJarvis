@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Dict, Optional
@@ -133,6 +134,20 @@ def create_connectors_router():
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _oauth_callback_url(request: Any, connector_id: str) -> str:
+        """OAuth redirect URI for *connector_id*.
+
+        [custom] ``OPENJARVIS_PUBLIC_URL`` (e.g. the Tailscale Serve HTTPS
+        URL) overrides the request's own base URL. Behind the Vite proxy
+        (``changeOrigin``) the server only sees ``localhost:8000``, so a
+        consent screen opened on another device (iPad) could never come back.
+        """
+        base_url = os.environ.get("OPENJARVIS_PUBLIC_URL", "").strip()
+        if not base_url:
+            base_url = str(request.base_url)
+        base_url = base_url.rstrip("/")
+        return f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
 
     def _get_or_create(connector_id: str) -> Any:
         """Return a cached connector instance, creating it if needed."""
@@ -771,8 +786,7 @@ def create_connectors_router():
 
         client_id, _ = creds
         # Build callback URL pointing to our own server
-        base_url = str(request.base_url).rstrip("/")
-        callback_url = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
+        callback_url = _oauth_callback_url(request, connector_id)
 
         params = {
             "client_id": client_id,
@@ -836,8 +850,7 @@ def create_connectors_router():
             raise HTTPException(400, "No client credentials configured")
 
         client_id, client_secret = creds
-        base_url = str(request.base_url).rstrip("/")
-        redirect_uri = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
+        redirect_uri = _oauth_callback_url(request, connector_id)
 
         try:
             tokens = _exchange_token(
@@ -1014,7 +1027,73 @@ def create_connectors_router():
             "error": effective_error,
         }
 
+    # ------------------------------------------------------------------
+    # [custom] Periodic auto-sync, opt-in per connector via
+    # ~/.openjarvis/auto-sync.toml:
+    #     interval_minutes = 15
+    #     connectors = ["gcalendar", "gmail"]
+    # No file (or an empty list) means no auto-sync. An explicit allowlist,
+    # because local sources such as imessage report "connected" without the
+    # user ever connecting them.
+    # ------------------------------------------------------------------
+
+    def _auto_sync_once(connector_ids: tuple[str, ...]) -> None:
+        _ensure_connectors_registered()
+        for cid in connector_ids:
+            try:
+                if not ConnectorRegistry.contains(cid) or _disconnect_pending(cid):
+                    continue
+                inst = _get_or_create(cid)
+                if inst.is_connected():
+                    _start_sync(cid, inst)
+            except Exception as exc:  # keep the loop alive
+                logger.warning("auto-sync of %s failed to start: %s", cid, exc)
+
+    def start_auto_sync() -> Optional[threading.Event]:
+        settings = load_auto_sync_settings()
+        if settings is None:
+            return None
+        interval_s, connector_ids = settings
+        stop = threading.Event()
+
+        def _loop() -> None:
+            # First pass shortly after startup, then every interval.
+            delay = 30.0
+            while not stop.wait(delay):
+                _auto_sync_once(connector_ids)
+                delay = interval_s
+
+        threading.Thread(target=_loop, name="connector-auto-sync", daemon=True).start()
+        logger.info(
+            "connector auto-sync every %ds: %s", interval_s, ", ".join(connector_ids)
+        )
+        return stop
+
+    router.start_auto_sync = start_auto_sync  # type: ignore[attr-defined]
+    router.auto_sync_once = _auto_sync_once  # type: ignore[attr-defined]
+
     return router
+
+
+def load_auto_sync_settings() -> Optional[tuple[float, tuple[str, ...]]]:
+    """[custom] Read ``~/.openjarvis/auto-sync.toml``; ``None`` = disabled."""
+    import tomllib
+
+    from openjarvis.core.paths import get_config_dir
+
+    path = get_config_dir() / "auto-sync.toml"
+    if not path.exists():
+        return None
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        logger.warning("ignoring %s: %s", path, exc)
+        return None
+    ids = tuple(str(c) for c in data.get("connectors", []) if str(c).strip())
+    minutes = float(data.get("interval_minutes", 15))
+    if not ids or minutes <= 0:
+        return None
+    return max(60.0, minutes * 60.0), ids
 
 
 __all__ = ["ConnectRequest", "create_connectors_router"]
