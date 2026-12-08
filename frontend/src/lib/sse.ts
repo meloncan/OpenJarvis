@@ -10,6 +10,8 @@ export interface ChatRequest {
   max_tokens?: number;
   /** [custom] Extended thinking; the server honors it for local Ollama models only. */
   think?: boolean;
+  /** [custom] Lets the claude_cli engine resume one CLI session per chat. */
+  conversation_id?: string;
 }
 
 export async function* streamChat(

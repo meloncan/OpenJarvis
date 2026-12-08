@@ -399,6 +399,7 @@ export function InputArea() {
           temperature,
           max_tokens: maxTokens,
           ...(isLocalModel ? { think: thinkActive } : {}),
+          ...(convId ? { conversation_id: convId } : {}),
         },
         controller.signal,
       )) {

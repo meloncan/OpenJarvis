@@ -102,6 +102,42 @@ User config: `[tools] enabled` += `knowledge_search` (search synced data in `~/.
 The server must be started with `OPENJARVIS_PUBLIC_URL=https://<host>.<tailnet>.ts.net` **only while connecting** a Google account. Token refresh does not use the redirect URI.
 Google OAuth client: "Web application", redirect URIs `https://<host>.<tailnet>.ts.net/v1/connectors/{gcalendar,gmail}/oauth/callback`.
 
+### Claude Code CLI engine `claude_cli` (2026-12-08)
+
+The chat can use Claude through the logged-in `claude` CLI (`claude -p`, headless). Usage is billed to the Claude subscription, not an API key. It is opt-in, for personal use only.
+
+| File | Change |
+|---|---|
+| `src/openjarvis/engine/claude_cli.py` (new) | `ClaudeCliEngine` (`@EngineRegistry.register("claude_cli")`). Healthy only when `~/.openjarvis/claude-cli.toml` sets `enabled = true`. Models are `claudecli:<model>`; the prefix avoids `claude-`, which the cloud router claims |
+| `src/openjarvis/engine/__init__.py` | imports it |
+| `src/openjarvis/server/routes.py` | `_claude_cli_engine_for()` + `_handle_claude_cli()`: `claudecli:*` bypasses the agent loop (stream and non-stream). `/v1/models` marks these models `owned_by: claude_cli`, which keeps the Think pill off |
+| `src/openjarvis/server/models.py`, `frontend/src/lib/sse.ts`, `Chat/InputArea.tsx` | `conversation_id` on chat requests |
+
+How it runs:
+- No shell. The prompt goes in on stdin. Arguments:
+  `-p --output-format stream-json --verbose --include-partial-messages --model <m> --append-system-prompt-file <persona> --setting-sources "" --strict-mcp-config --tools/--allowedTools WebSearch,WebFetch --permission-mode dontAsk`.
+- Never `--bare`: that mode ignores the OAuth subscription login.
+- The child environment drops `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDECODE` and `CLAUDE_CODE_*`. The server may itself be started from a Claude Code session.
+- `claude` is found by absolute path (`~/.local/bin/claude`, ...).
+- Each conversation maps to one CLI session in `~/.openjarvis/claude_cli/sessions.json` (0600), reused with `--resume`, sending only the new message. If the CLI reports "No conversation found", the engine starts a new session from the whole transcript.
+- Requests without a `conversation_id` run with `--no-session-persistence`.
+- Limits: timeout (`timeout_seconds`, default 180), one run at a time (others wait `queue_wait_seconds`, default 30, then fail "busy"). On client disconnect or timeout the process group is killed.
+- A non-zero exit, a missing `result` event or `is_error` is reported as an error.
+- Events (CLI 2.1.339): text deltas are `stream_event` → `content_block_delta` → `text_delta`. The final event is `type: result` with `result`, `session_id`, `is_error`, `subtype`.
+
+Config: `~/.openjarvis/claude-cli.toml` (`enabled`, `models`, `timeout_seconds`, `queue_wait_seconds`, `tools`, optional `executable`, `persona_file`). The persona is `~/.openjarvis/claude_cli/persona.md`. The CLI pins the system prompt at a session's first request, so persona edits apply to new chats only.
+
+Tests: `tests/engine/test_claude_cli.py` uses a fake `claude` that prints the real event shapes. Live checks (2026-12-08), all passed:
+- single turn: first token 2.4 s
+- resume: "what was my name?" answered correctly, first token 1.1 s
+- WebSearch: ~13 s
+- client abort: CLI killed in under 0.5 s
+- 4 s timeout: CLI killed
+
+Limits:
+- OpenJarvis tools (Gmail/Calendar `knowledge_search`/`digest_collect`, calculator) are not available on this path; exposing them over MCP is the planned next step.
+- If a chat switches between qwen and Claude, the CLI session does not see the turns qwen answered.
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.

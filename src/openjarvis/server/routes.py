@@ -162,6 +162,13 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     engine = request.app.state.engine
     agent = getattr(request.app.state, "agent", None)
     model = request_body.model
+
+    # [custom] Claude Code CLI models bypass the agent loop: the CLI runs its
+    # own (web) tools and keeps the conversation itself via --resume.
+    cli_engine = _claude_cli_engine_for(engine, model)
+    if cli_engine is not None:
+        return await _handle_claude_cli(cli_engine, model, request_body, request)
+
     use_server_agent = (
         agent is not None
         and not request_body.tools
@@ -489,6 +496,129 @@ def _engine_key_for_model(engine: Any, model: str) -> str | None:
         engine_id = getattr(current, "engine_id", None)
         return engine_id if isinstance(engine_id, str) else None
     return None
+
+
+def _claude_cli_engine_for(engine: Any, model: str) -> Any:
+    """[custom] The ClaudeCliEngine that serves *model*, else ``None``."""
+    from openjarvis.engine.claude_cli import MODEL_PREFIX, ClaudeCliEngine
+    from openjarvis.engine.multi import MultiEngine
+    from openjarvis.security.guardrails import GuardrailsEngine
+    from openjarvis.telemetry.instrumented_engine import InstrumentedEngine
+
+    if not model.startswith(MODEL_PREFIX):
+        return None
+    current = engine
+    while current is not None:
+        if isinstance(current, ClaudeCliEngine):
+            return current
+        if isinstance(current, MultiEngine):
+            current = current._engine_for(model)
+        elif isinstance(current, InstrumentedEngine):
+            current = current._inner
+        elif isinstance(current, GuardrailsEngine):
+            current = current._engine
+        else:
+            return None
+    return None
+
+
+async def _handle_claude_cli(cli_engine, model: str, req, request: Request):
+    """[custom] Serve a ``claudecli:*`` model through the Claude Code CLI."""
+    import time
+
+    from openjarvis.engine.claude_cli import ClaudeCliError
+
+    messages = _to_messages(req.messages)
+    conversation_id = req.conversation_id
+    query_text = ""
+    for _m in reversed(req.messages):
+        if _m.role == "user" and _m.content:
+            query_text = _m.content
+            break
+    trace_store = getattr(request.app.state, "trace_store", None)
+    memory_service = getattr(request.app.state, "memory_service", None)
+    bus = getattr(request.app.state, "bus", None)
+
+    def _record(content: str, started_at: float) -> None:
+        if not content:
+            return
+        if trace_store is not None:
+            from openjarvis.traces.collector import record_response_trace
+
+            record_response_trace(
+                trace_store,
+                query=query_text,
+                result=content,
+                model=model,
+                engine="claude_cli",
+                started_at=started_at,
+                ended_at=time.time(),
+            )
+        _record_completed_exchange(
+            memory_service, query_text, content, bus=bus, source="server.chat.cli"
+        )
+
+    if not req.stream:
+        started_at = time.time()
+        try:
+            result = await cli_engine.agenerate(
+                messages, model=model, conversation_id=conversation_id
+            )
+        except ClaudeCliError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        _record(result["content"], started_at)
+        usage = result["usage"]
+        return ChatCompletionResponse(
+            model=model,
+            choices=[
+                Choice(
+                    message=ChoiceMessage(role="assistant", content=result["content"]),
+                    finish_reason="stop",
+                )
+            ],
+            usage=UsageInfo(**usage),
+        )
+
+    chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+
+    def _chunk(**delta_and_finish) -> str:
+        finish = delta_and_finish.pop("finish_reason", None)
+        chunk = ChatCompletionChunk(
+            id=chunk_id,
+            model=model,
+            choices=[
+                StreamChoice(
+                    delta=DeltaMessage(**delta_and_finish), finish_reason=finish
+                )
+            ],
+        )
+        return f"data: {chunk.model_dump_json()}\n\n"
+
+    async def generate():
+        started_at = time.time()
+        full = ""
+        yield _chunk(role="assistant")
+        try:
+            async for kind, value in cli_engine.stream_events(
+                messages, model=model, conversation_id=conversation_id
+            ):
+                if kind == "text":
+                    full += value
+                    yield _chunk(content=value)
+        except ClaudeCliError as exc:
+            logging.getLogger("openjarvis.server").warning("claude_cli: %s", exc)
+            yield _chunk(content=f"\n\nError: {exc}", finish_reason="stop")
+            yield "data: [DONE]\n\n"
+            return
+        _record(full, started_at)
+        yield _chunk(finish_reason="stop")
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
 
 
 # [custom] Engines that honor the per-request ``think`` toggle. Only the local
@@ -1305,7 +1435,9 @@ async def list_models(request: Request) -> ModelListResponse:
                 id=mid,
                 owned_by=(
                     _engine_key_for_model(engine, mid)
-                    if _engine_key_for_model(engine, mid) in ("litellm", "nim")
+                    # [custom] claude_cli: keeps the local-only Think pill off
+                    if _engine_key_for_model(engine, mid)
+                    in ("litellm", "nim", "claude_cli")
                     else "openjarvis"
                 ),
             )
