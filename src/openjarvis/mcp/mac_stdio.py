@@ -62,12 +62,15 @@ def osascript(script: str, *args: str, timeout: float = 15.0) -> str:
         raise ToolError("macOS did not respond in time") from None
     if proc.returncode != 0:
         err = proc.stderr.strip()
-        if "-1743" in err or "Not authorized" in err:
+        if "-1743" in err or "Not authorized" in err or "권한이 없" in err:
             raise ToolError(
                 "macOS blocked control of Google Chrome. On the Mac mini open "
                 "System Settings → Privacy & Security → Automation and allow it."
             )
-        if "JavaScript" in err and ("turned off" in err or "Apple Events" in err):
+        # English or localized (ko: "자바스크립트 실행 기능이 꺼져 있습니다 ... (12)")
+        if ("JavaScript" in err and ("turned off" in err or "Apple Events" in err)) or (
+            "자바스크립트" in err and "꺼져" in err
+        ):
             raise ToolError(
                 "Chrome blocks scripted playback control. On the Mac mini: Chrome "
                 "→ View → Developer → Allow JavaScript from Apple Events."
@@ -289,14 +292,82 @@ def search_youtube(query: str, *, music: bool) -> Dict[str, str]:
     }
 
 
+class JsBlocked(ToolError):
+    """Chrome's "Allow JavaScript from Apple Events" is off."""
+
+
+_JS_BLOCKED_HINT = "Chrome blocks scripted playback control"
+
+# Title of the first YouTube tab: works without the Chrome JS setting.
+_YOUTUBE_TAB_TITLE = """
+tell application "Google Chrome"
+  repeat with w in windows
+    repeat with t in tabs of w
+      set u to URL of t
+      if u contains "youtube.com/watch" or u contains "music.youtube.com" then
+        return (title of t) & linefeed & u
+      end if
+    end repeat
+  end repeat
+end tell
+return "NO_TAB"
+"""
+
+
+def _run_js(snippet: str) -> str:
+    try:
+        return osascript(_RUN_IN_YOUTUBE_TAB, snippet)
+    except ToolError as exc:
+        if _JS_BLOCKED_HINT in str(exc):
+            raise JsBlocked(str(exc)) from None
+        raise
+
+
+def _state_path():
+    from openjarvis.core.paths import get_config_dir
+
+    return get_config_dir() / "claude_cli" / "youtube_state.json"
+
+
+def _save_state(state: Dict[str, Any]) -> None:
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_state() -> Dict[str, Any]:
+    try:
+        return json.loads(_state_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _tab_title_status() -> Optional[Dict[str, Any]]:
+    out = osascript(_YOUTUBE_TAB_TITLE)
+    if out in ("NO_TAB", ""):
+        return None
+    title, _, url = out.partition("\n")
+    title = re.sub(r" - YouTube( Music)?$", "", title.strip())
+    return {"title": title, "url": url.strip(), "playing": None}
+
+
 def _youtube_status() -> Optional[Dict[str, Any]]:
-    out = osascript(_RUN_IN_YOUTUBE_TAB, _STATUS_JS)
+    try:
+        out = _run_js(_STATUS_JS)
+    except JsBlocked:
+        return _tab_title_status()
     if out in ("NO_TAB", "", "missing value"):
         return None
     try:
         return json.loads(out)
     except ValueError:
         return None
+
+
+def _open(url: str, title: str = "") -> str:
+    tab = osascript(_OPEN_IN_CHROME, url)
+    _save_state({"url": url, "title": title, "opened_at": time.time()})
+    return tab
 
 
 def tool_play_youtube(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -310,19 +381,26 @@ def tool_play_youtube(args: Dict[str, Any]) -> Dict[str, Any]:
     found = search_youtube(query[:200], music=music)
     host = "music.youtube.com" if music else "www.youtube.com"
     url = f"https://{host}/watch?v={found['video_id']}"
-    tab = osascript(_OPEN_IN_CHROME, url)
+    tab = _open(url, found["title"])
     result: Dict[str, Any] = {"opened": url, "tab": tab, **found}
     # Autoplay can be blocked; nudge playback once the page has loaded.
     for _ in range(10):
         time.sleep(1.0)
         try:
-            status = _youtube_status()
-        except ToolError as exc:
-            result["note"] = str(exc)
+            out = _run_js(_STATUS_JS)
+        except JsBlocked:
+            result["note"] = (
+                "Opened; autoplay is up to Chrome (playback control needs Chrome's "
+                "'Allow JavaScript from Apple Events')."
+            )
             return result
-        if status and status.get("duration"):
+        try:
+            status = json.loads(out)
+        except ValueError:
+            continue
+        if status.get("duration"):
             if not status.get("playing"):
-                osascript(_RUN_IN_YOUTUBE_TAB, _PLAYBACK_JS["play"])
+                _run_js(_PLAYBACK_JS["play"])
                 time.sleep(1.0)
                 status = _youtube_status() or status
             result["status"] = status
@@ -335,23 +413,78 @@ def tool_playback(args: Dict[str, Any]) -> Dict[str, Any]:
     if action not in ("pause", "play", "next", "previous", "status", "close"):
         raise ToolError("action must be pause, play, next, previous, status or close")
     if not chrome_running():
+        if action == "play" and _load_state().get("url"):
+            return _resume_by_reopening()
         return {"action": action, "result": "nothing is playing (Chrome is closed)"}
     if action == "close":
         return {
             "action": action,
             "closed_tabs": int(osascript(_CLOSE_YOUTUBE_TABS) or 0),
         }
-    if action != "status":
-        out = osascript(_RUN_IN_YOUTUBE_TAB, _PLAYBACK_JS[action])
-        if out == "NO_TAB":
-            return {"action": action, "result": "no YouTube tab is open"}
-        if out in ("NO_VIDEO", "NO_BUTTON"):
-            raise ToolError(
-                f"Could not {action}: the YouTube page has no player/button"
-            )
-        time.sleep(1.5 if action in ("next", "previous") else 0.5)
-    status = _youtube_status()
-    return {"action": action, "status": status or "no YouTube tab is open"}
+    if action == "status":
+        return {
+            "action": action,
+            "status": _youtube_status() or "no YouTube tab is open",
+        }
+    try:
+        out = _run_js(_PLAYBACK_JS[action])
+    except JsBlocked:
+        return _playback_without_js(action)
+    if out == "NO_TAB":
+        if action == "play" and _load_state().get("url"):
+            return _resume_by_reopening()
+        return {"action": action, "result": "no YouTube tab is open"}
+    if out in ("NO_VIDEO", "NO_BUTTON"):
+        raise ToolError(f"Could not {action}: the YouTube page has no player/button")
+    time.sleep(1.5 if action in ("next", "previous") else 0.5)
+    return {"action": action, "status": _youtube_status() or "no YouTube tab is open"}
+
+
+def _resume_by_reopening() -> Dict[str, Any]:
+    state = _load_state()
+    url = state["url"]
+    resumed_at = None
+    if "www.youtube.com" in url and state.get("stopped_at") and state.get("opened_at"):
+        # Approximate position: wall-clock time it was open.
+        resumed_at = int(max(0, state["stopped_at"] - state["opened_at"] - 3))
+        url = f"{url}&t={resumed_at}s"
+    _open(state["url"] if resumed_at is None else url, state.get("title", ""))
+    return {
+        "action": "play",
+        "result": "reopened the last YouTube item"
+        + (f" near {resumed_at}s" if resumed_at else " from the start"),
+        "title": state.get("title"),
+    }
+
+
+def _playback_without_js(action: str) -> Dict[str, Any]:
+    """Fallbacks while Chrome's JavaScript-from-Apple-Events setting is off."""
+    if action == "pause":
+        state = _load_state()
+        closed = int(osascript(_CLOSE_YOUTUBE_TABS) or 0)
+        if state:
+            state["stopped_at"] = time.time()
+            _save_state(state)
+        return {
+            "action": "pause",
+            "result": f"stopped by closing the YouTube tab ({closed})",
+            "note": "Say 'play' to reopen it (true pause needs the Chrome setting).",
+        }
+    if action == "play":
+        status = _tab_title_status()
+        if status:
+            return {
+                "action": "play",
+                "result": "a YouTube tab is already open",
+                "status": status,
+            }
+        if _load_state().get("url"):
+            return _resume_by_reopening()
+        return {"action": "play", "result": "nothing to resume"}
+    raise ToolError(
+        f"'{action}' needs Chrome's 'Allow JavaScript from Apple Events' "
+        "(Chrome → View → Developer, on the Mac mini)."
+    )
 
 
 # ---------------------------------------------------------------------------

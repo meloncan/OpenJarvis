@@ -38,6 +38,10 @@ class FakeMac:
         if script is mac._CLOSE_YOUTUBE_TABS:
             n, self.tab = (1 if self.tab else 0), None
             return str(n)
+        if script is mac._YOUTUBE_TAB_TITLE:
+            if self.tab is None:
+                return "NO_TAB"
+            return "Song - YouTube Music\n" + self.tab["url"]
         if script is mac._RUN_IN_YOUTUBE_TAB:
             if not self.js_allowed:
                 raise mac.ToolError("Chrome blocks scripted playback control.")
@@ -180,11 +184,36 @@ def test_playback_when_chrome_closed(fake, monkeypatch):
     assert fake.calls == []  # does not launch Chrome
 
 
-def test_playback_reports_chrome_js_setting(fake):
-    fake.tab = {"url": "https://www.youtube.com/watch?v=abcDEF12345", "playing": True}
+def test_without_chrome_js_setting_pause_closes_and_play_reopens(
+    fake, respx_mock, tmp_path
+):
+    """Chrome's 'Allow JavaScript from Apple Events' could not be enabled
+    remotely (VNC clicks are ignored), so these fallbacks are what runs."""
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets" / "youtube_api_key").write_text("KEY")
+    respx_mock.get(mac._YT_SEARCH).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "items": [
+                    {"id": {"videoId": "abcDEF12345"}, "snippet": {"title": "좋은 날"}}
+                ]
+            },
+        )
+    )
     fake.js_allowed = False
-    err, text = _call("playback", {"action": "pause"})
-    assert err and "Chrome blocks scripted playback control" in text
+    err, played = _call("play_youtube", {"query": "아이유"})
+    assert not err and "Allow JavaScript" in played["note"]
+    err, status = _call("playback", {"action": "status"})
+    assert not err and status["status"]["title"] == "Song"  # from the tab title
+    err, paused = _call("playback", {"action": "pause"})
+    assert not err and "closing the YouTube tab" in paused["result"]
+    assert fake.tab is None
+    err, resumed = _call("playback", {"action": "play"})
+    assert not err and resumed["title"] == "좋은 날"
+    assert fake.tab["url"] == "https://music.youtube.com/watch?v=abcDEF12345"
+    err, text = _call("playback", {"action": "next"})
+    assert err and "Allow JavaScript from Apple Events" in text
 
 
 def test_osascript_error_mapping(monkeypatch):
@@ -200,5 +229,12 @@ def test_osascript_error_mapping(monkeypatch):
     with pytest.raises(mac.ToolError, match="Automation"):
         mac.osascript("x")
     P.stderr = "Executing JavaScript through AppleScript is turned off."
+    with pytest.raises(mac.ToolError, match="Allow JavaScript from Apple Events"):
+        mac.osascript("x")
+    # Korean macOS/Chrome (seen live on this Mac mini)
+    P.stderr = (
+        "execution error: Google Chrome에 오류 발생: AppleScript를 통한 자바스크립트 "
+        "실행 기능이 꺼져 있습니다. (12)"
+    )
     with pytest.raises(mac.ToolError, match="Allow JavaScript from Apple Events"):
         mac.osascript("x")

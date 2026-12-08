@@ -12,11 +12,39 @@ export function useSpeech() {
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
 
-  // Check if speech backend is available on mount
+  // Check if speech backend is available on mount.
+  // [custom] Keep re-checking until it is: a single failed check (e.g. the
+  // page loaded while the API server restarted) used to hide the mic and the
+  // Hands-free pill until a manual reload. Also re-check when the tab returns.
   useEffect(() => {
-    fetchSpeechHealth()
-      .then((health) => setAvailable(health.available))
-      .catch(() => setAvailable(false));
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      fetchSpeechHealth()
+        .then((health) => {
+          if (cancelled) return;
+          setAvailable(health.available);
+          if (!health.available) timer = setTimeout(check, 15000);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setAvailable(false);
+          timer = setTimeout(check, 5000);
+        });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        clearTimeout(timer);
+        check();
+      }
+    };
+    check();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   const startRecording = useCallback(async (): Promise<void> => {
