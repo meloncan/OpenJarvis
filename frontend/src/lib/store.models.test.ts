@@ -61,4 +61,34 @@ describe('setModels', () => {
 
     expect(useAppStore.getState().selectedModel).toBe('qwen3.5:4b');
   });
+
+  // [custom] startup default
+  it('selects claudecli:sonnet on startup when the server offers it', async () => {
+    const { useAppStore } = await import('./store');
+    useAppStore.getState().setSelectedModel('');
+    useAppStore.getState().setModels([
+      model('qwen3.5:9b'),
+      model('claudecli:sonnet'),
+      model('claudecli:opus'),
+    ]);
+    expect(useAppStore.getState().selectedModel).toBe('claudecli:sonnet');
+  });
+
+  it('falls back to the first chat model without claudecli', async () => {
+    const { useAppStore } = await import('./store');
+    useAppStore.getState().setSelectedModel('');
+    useAppStore.getState().setModels([model('qwen3.5:9b'), model('qwen3.5:4b')]);
+    expect(useAppStore.getState().selectedModel).toBe('qwen3.5:9b');
+  });
+
+  it('keeps an explicit Settings default over claudecli:sonnet', async () => {
+    const { preferredChatModel } = await import('./store');
+    expect(preferredChatModel(['qwen3.5:9b', 'claudecli:sonnet'], 'qwen3.5:9b')).toBe(
+      'qwen3.5:9b',
+    );
+    expect(preferredChatModel(['qwen3.5:9b', 'claudecli:sonnet'], '')).toBe(
+      'claudecli:sonnet',
+    );
+    expect(preferredChatModel(['qwen3.5:9b'], '')).toBeUndefined();
+  });
 });

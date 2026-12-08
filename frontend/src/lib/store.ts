@@ -117,6 +117,22 @@ interface Settings {
   timeZone: string;
 }
 
+/**
+ * [custom] Chat model picked when the app opens and Settings has no explicit
+ * default. Falls back to the first chat model when the server doesn't offer it
+ * (e.g. claude_cli disabled).
+ */
+export const DEFAULT_CHAT_MODEL = 'claudecli:sonnet';
+
+/** [custom] The model to select on startup: Settings default, else DEFAULT_CHAT_MODEL. */
+export function preferredChatModel(
+  chatModelIds: string[],
+  settingsDefault: string,
+): string | undefined {
+  const wanted = settingsDefault || DEFAULT_CHAT_MODEL;
+  return chatModelIds.includes(wanted) ? wanted : undefined;
+}
+
 function loadSettings(): Settings {
   const defaults: Settings = {
     theme: 'system',
@@ -507,9 +523,10 @@ export const useAppStore = create<AppState>((set, get) => {
         // chat". Prefer a real chat model for selection / fallback.
         const chatModels = models.filter((m) => !isEmbedOnlyModel(m.id));
         const preferred =
-          (state.settings.defaultModel &&
-            chatModels.some((m) => m.id === state.settings.defaultModel) &&
-            state.settings.defaultModel) ||
+          preferredChatModel(
+            chatModels.map((m) => m.id),
+            state.settings.defaultModel,
+          ) ||
           chatModels[0]?.id ||
           models.find((m) => !isEmbedOnlyModel(m.id))?.id ||
           '';

@@ -112,6 +112,7 @@ The chat can use Claude through the logged-in `claude` CLI (`claude -p`, headles
 | `src/openjarvis/engine/__init__.py` | imports it |
 | `src/openjarvis/server/routes.py` | `_claude_cli_engine_for()` + `_handle_claude_cli()`: `claudecli:*` bypasses the agent loop (stream and non-stream). `/v1/models` marks these models `owned_by: claude_cli`, which keeps the Think pill off |
 | `src/openjarvis/server/models.py`, `frontend/src/lib/sse.ts`, `Chat/InputArea.tsx` | `conversation_id` on chat requests |
+| `frontend/src/lib/store.ts` (`DEFAULT_CHAT_MODEL`, `preferredChatModel()`), `components/SetupScreen.tsx` | The web app opens on `claudecli:sonnet` when the server offers it. An explicit Settings `defaultModel` still wins, and the server's hardware-based recommendation comes after it |
 
 How it runs:
 - No shell. The prompt goes in on stdin. Arguments:

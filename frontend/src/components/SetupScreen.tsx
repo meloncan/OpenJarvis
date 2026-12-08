@@ -7,7 +7,7 @@ import {
   resetInferenceSource,
   type SetupStatus,
 } from '../lib/api';
-import { useAppStore } from '../lib/store';
+import { preferredChatModel, useAppStore } from '../lib/store';
 import { isEmbedOnlyModel } from '../lib/model-capabilities';
 import { InferenceRecoveryButton, InferenceSourceSetup } from './InferenceSourceSetup';
 
@@ -103,9 +103,13 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
         store.setModels(models);
         store.setModelsLoading(false);
         const chatModels = models.filter((m) => !isEmbedOnlyModel(m.id));
-        const recommended = rec.model && chatModels.some((m) => m.id === rec.model)
-          ? rec.model
-          : chatModels[0]?.id || '';
+        // [custom] our default (Settings, else claudecli:sonnet) beats the
+        // server's hardware-based recommendation.
+        const recommended =
+          preferredChatModel(chatModels.map((m) => m.id), store.settings.defaultModel) ||
+          (rec.model && chatModels.some((m) => m.id === rec.model)
+            ? rec.model
+            : chatModels[0]?.id || '');
         if (recommended && !hadSelection) {
           store.setSelectedModel(recommended);
         }
