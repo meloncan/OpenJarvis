@@ -110,6 +110,9 @@ interface Settings {
   voiceAutoplay: boolean;
   // [custom] Hands-free "Hey Jarvis" trigger score (0-1); lower = more sensitive.
   wakeWordThreshold: number;
+  // [custom] Whisper language for voice input ('' = auto-detect). Auto-detect
+  // misreads short Korean commands as Chinese/Japanese, so default to 'ko'.
+  speechLanguage: string;
   // IANA time zone for dates in answers; '' = this device's zone.
   timeZone: string;
 }
@@ -128,6 +131,7 @@ function loadSettings(): Settings {
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     wakeWordThreshold: 0.5,
+    speechLanguage: 'ko',
     timeZone: '',
   };
   try {

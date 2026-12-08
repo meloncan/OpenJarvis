@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { transcribeAudio } from '../lib/api';
+import { useAppStore } from '../lib/store';
 import {
   Downsampler,
   Endpointer,
@@ -58,7 +59,10 @@ interface Options {
 export function useWakeWord({ busy, threshold, onCommand }: Options) {
   const [state, setStateRaw] = useState<HandsFreeState>('off');
   const [error, setError] = useState<string | null>(null);
-  const [peak, setPeak] = useState(0);
+  // Live diagnostics for the status line: mic level (0-1) and best wake
+  // score over the last ~0.5 s, plus whether audio frames are arriving.
+  const [meter, setMeter] = useState({ level: 0, score: 0, frames: 0 });
+  const meterRef = useRef({ level: 0, score: 0, frames: 0 });
 
   const stateRef = useRef<HandsFreeState>('off');
   const busyRef = useRef(busy);
@@ -71,6 +75,8 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const nodeRef = useRef<AudioWorkletNode | null>(null);
+  // Exposed for the listening overlay's live waveform.
+  const analyserRef = useRef<AnalyserNode | null>(null);
   const detectorRef = useRef<WakeWordDetector | null>(null);
   const pipeRef = useRef<{
     ds: Downsampler;
@@ -83,7 +89,6 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     queue: Promise<void>;
     backlog: number;
   } | null>(null);
-  const peakTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setState = useCallback((s: HandsFreeState) => {
     stateRef.current = s;
@@ -94,12 +99,14 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     nodeRef.current?.port.close();
     nodeRef.current?.disconnect();
     nodeRef.current = null;
+    analyserRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     void ctxRef.current?.close().catch(() => {});
     ctxRef.current = null;
     pipeRef.current = null;
-    setPeak(0);
+    meterRef.current = { level: 0, score: 0, frames: 0 };
+    setMeter(meterRef.current);
     setState('off');
   }, [setState]);
 
@@ -116,7 +123,8 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
   const finishCommand = useCallback(async (chunks: Int16Array[]) => {
     setState('transcribing');
     try {
-      const result = await transcribeAudio(encodeWav(chunks), 'command.wav');
+      const language = useAppStore.getState().settings.speechLanguage || undefined;
+      const result = await transcribeAudio(encodeWav(chunks), 'command.wav', { language });
       const text = cleanCommand(result.text ?? '');
       if (text && pipeRef.current) onCommandRef.current(text);
     } catch (err) {
@@ -132,6 +140,9 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     const ctx = ctxRef.current;
     if (!p || !det || !ctx) return;
     const level = rms(frame);
+    const m = meterRef.current;
+    m.frames += 1;
+    m.level = Math.max(m.level, Math.min(1, level / 8000));
 
     if (stateRef.current === 'listening') {
       if (busyRef.current) {
@@ -145,11 +156,7 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
       }
       p.noise.update(level);
       const [score = 0] = await det.push(frame);
-      if (score >= 0.1) {
-        setPeak((prev) => Math.max(prev, score));
-        if (peakTimer.current) clearTimeout(peakTimer.current);
-        peakTimer.current = setTimeout(() => setPeak(0), 2500);
-      }
+      m.score = Math.max(m.score, score);
       if (score >= thresholdRef.current && Date.now() >= p.cooldownUntil) {
         p.rec = [];
         p.ep = new Endpointer({ threshold: p.noise.threshold() });
@@ -223,7 +230,13 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
       const node = new AudioWorkletNode(ctx, 'oj-capture');
       const sink = ctx.createGain();
       sink.gain.value = 0; // keep the graph pulled without echoing the mic
-      ctx.createMediaStreamSource(stream).connect(node).connect(sink).connect(ctx.destination);
+      const source = ctx.createMediaStreamSource(stream);
+      source.connect(node).connect(sink).connect(ctx.destination);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.6;
+      source.connect(analyser);
+      analyserRef.current = analyser;
       nodeRef.current = node;
       pipeRef.current = {
         ds: new Downsampler(ctx.sampleRate),
@@ -264,10 +277,24 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [stop]);
 
-  useEffect(() => () => {
-    if (peakTimer.current) clearTimeout(peakTimer.current);
-    stop();
-  }, [stop]);
+  useEffect(() => {
+    if (state === 'off') return;
+    const id = setInterval(() => {
+      const m = meterRef.current;
+      setMeter({ ...m });
+      meterRef.current = { level: 0, score: 0, frames: m.frames };
+    }, 500);
+    return () => clearInterval(id);
+  }, [state]);
 
-  return { state, error, peak, start, stop };
+  useEffect(() => () => stop(), [stop]);
+
+  /** Abort the command being recorded and go back to waiting for the wake word. */
+  const cancel = useCallback(() => {
+    if (stateRef.current !== 'recording') return;
+    if (ctxRef.current) beep(ctxRef.current, 440);
+    backToListening();
+  }, [backToListening]);
+
+  return { state, error, meter, start, stop, cancel, analyserRef };
 }

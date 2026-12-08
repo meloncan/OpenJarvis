@@ -12,6 +12,7 @@ import {
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
+import { HandsFreeOverlay } from './HandsFreeOverlay';
 import { useSpeech } from '../../hooks/useSpeech';
 import { useWakeWord } from '../../hooks/useWakeWord';
 import { useTtsStore } from '../../lib/tts';
@@ -597,6 +598,7 @@ export function InputArea() {
 
   return (
     <div className="px-4 pb-4 pt-2" style={{ maxWidth: 'var(--chat-max-width)', margin: '0 auto', width: '100%' }}>
+      <HandsFreeOverlay state={handsFree.state} analyserRef={handsFree.analyserRef} onCancel={handsFree.cancel} />
       <div className="mb-2 flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <button
@@ -660,7 +662,11 @@ export function InputArea() {
               style={{ color: handsFree.state === 'recording' ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }}
             >
               {handsFreeStatus}
-              {handsFree.peak > 0 && handsFree.state === 'listening' && ` · score ${handsFree.peak.toFixed(2)}`}
+              {handsFree.state !== 'loading' && (
+                handsFree.meter.frames === 0
+                  ? ' · no mic audio yet'
+                  : ` · mic ${'▮'.repeat(Math.round(handsFree.meter.level * 5)).padEnd(5, '▯')} · score ${handsFree.meter.score.toFixed(2)}/${wakeWordThreshold.toFixed(2)}`
+              )}
             </span>
           )}
         </div>

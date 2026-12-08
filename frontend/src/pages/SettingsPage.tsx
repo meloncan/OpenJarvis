@@ -824,6 +824,23 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+            {/* [custom] Voice input language (Whisper auto-detect misreads short Korean) */}
+            <SettingRow label="Speech language" description="Language for voice input. Auto-detect can turn short Korean into Chinese characters">
+              <select
+                value={settings.speechLanguage}
+                onChange={(e) => { updateSettings({ speechLanguage: e.target.value }); showSaved(); }}
+                className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+                style={{
+                  background: 'var(--color-bg-secondary)',
+                  color: 'var(--color-text)',
+                  border: '1px solid var(--color-border)',
+                }}
+              >
+                <option value="ko">한국어</option>
+                <option value="en">English</option>
+                <option value="">Auto-detect</option>
+              </select>
+            </SettingRow>
             {/* [custom] Hands-free "Hey Jarvis" sensitivity */}
             <SettingRow
               label="Hey Jarvis threshold"

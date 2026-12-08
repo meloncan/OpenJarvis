@@ -60,6 +60,8 @@ spoken. Frontend-only; the backend is unchanged.
 | `frontend/public/wakeword/` | 3 ONNX models (3.7 MB, **CC BY-NC-SA 4.0**, see README) + `capture-worklet.js` |
 | `frontend/src/components/Chat/InputArea.tsx` | "Hands-free" pill (shown when Speech-to-Text is enabled and an STT backend is up) + status line with the live wake score; `sendMessage(override?)` |
 | `frontend/src/lib/store.ts`, `pages/SettingsPage.tsx` | `settings.wakeWordThreshold` (default 0.5) + "Hey Jarvis threshold" slider |
+| `frontend/src/components/Chat/HandsFreeOverlay.tsx` | full-screen wave overlay while recording/transcribing (live mic level via `AnalyserNode`; tap to cancel) |
+| `settings.speechLanguage` (default `ko`) | sent as `language` to `/v1/speech/transcribe` from hands-free **and** the mic button (`hooks/useSpeech.ts`). The server route ignores `[speech].language` from config (only the CLI reads it), and Whisper auto-detect turned short Korean into Chinese characters |
 | `frontend/package.json` | `onnxruntime-web` 1.31.1 (exact); `allowScripts.protobufjs = false` (its postinstall is a version check, not needed) |
 
 Verification:
@@ -70,6 +72,8 @@ Verification:
 - Browser E2E in headless Chrome with an injected WAV-backed `getUserMedia`: detect (score 0.92),
   transcribe ("What is 17 times 23?"), send, answer "391", then back to listening.
   Chrome's `--use-file-for-fake-audio-capture` produced silence here, so the WAV is injected instead.
+
+STT model: `base` (~0.3 s per command). `small` (927 MB, already cached) takes ~1 s; to switch, set `[speech] model = "small"` in `~/.openjarvis/config.toml` and restart the server.
 
 Known limits:
 - The model is English-trained: "Hey Travis" also scores 0.94, and a Korean-TTS

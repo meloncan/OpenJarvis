@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { transcribeAudio, fetchSpeechHealth } from '../lib/api';
+import { useAppStore } from '../lib/store';
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
@@ -65,7 +66,9 @@ export function useSpeech() {
         chunksRef.current = [];
 
         try {
-          const result = await transcribeAudio(blob);
+          // [custom] pass the configured language (auto-detect garbles short Korean)
+          const language = useAppStore.getState().settings.speechLanguage || undefined;
+          const result = await transcribeAudio(blob, undefined, { language });
           setState('idle');
           resolve(result.text);
         } catch (err) {
