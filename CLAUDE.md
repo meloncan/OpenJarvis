@@ -136,9 +136,21 @@ Tests: `tests/engine/test_claude_cli.py` uses a fake `claude` that prints the re
 - client abort: CLI killed in under 0.5 s
 - 4 s timeout: CLI killed
 
+Calendar (2026-12-08): `src/openjarvis/mcp/calendar_stdio.py` is a small read-only MCP server. It speaks stdio JSON-RPC and has no SDK dependency.
+- Tools: `list_calendars`, `list_events`, `search_events`.
+- It calls the Google Calendar API live with the Data Sources OAuth token (`calendar.readonly`), refreshing it on 401.
+- When `claude-cli.toml` sets `calendar = true`, the engine writes `~/.openjarvis/claude_cli/mcp.json` and adds `--mcp-config`. With `--strict-mcp-config`, only this server loads. Only the three tools are allowed.
+- Events carry a Korean `weekday`, because the model got weekdays wrong when it computed them itself.
+- Auth failures return the re-auth link (Testing-mode tokens expire every 7 days).
+- Tests: `tests/mcp/test_calendar_stdio.py` and `test_calendar_mcp_*` in `tests/engine/test_claude_cli.py`.
+
+Why not the claude.ai Google Calendar connector: headless `claude -p` loads claude.ai connectors only with user settings. That also loads every user plugin, hook and MCP server (one test request created a 260k-token cache). In `-p` mode the CLI does not wait for connectors either: they appeared only when slow, failing plugin servers delayed startup (tested 2026-12-08, CLI 2.1.339). This was not deterministic.
+
+qwen removed (2026-12-08): `ollama rm` of both models. `[intelligence] default_model = "claudecli:sonnet"`. Gmail was dropped from `auto-sync.toml`.
+
 Limits:
-- OpenJarvis tools (Gmail/Calendar `knowledge_search`/`digest_collect`, calculator) are not available on this path; exposing them over MCP is the planned next step.
-- If a chat switches between qwen and Claude, the CLI session does not see the turns qwen answered.
+- Other OpenJarvis tools (`knowledge_search` over synced data, `digest_collect`, calculator) are not exposed to Claude.
+- If a chat switches models, the CLI session does not see the turns another model answered.
 
 ### Hosted NIM hidden without a key (2026-12-08)
 

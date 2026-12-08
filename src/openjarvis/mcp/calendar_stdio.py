@@ -1,0 +1,382 @@
+"""[custom] Read-only Google Calendar MCP server (stdio) for the claude_cli engine.
+
+Run as ``python -m openjarvis.mcp.calendar_stdio``. It speaks MCP over
+stdio (newline-delimited JSON-RPC) and queries the Google Calendar API
+live with the OAuth tokens from Data Sources
+(``~/.openjarvis/connectors/gcalendar.json``, scope ``calendar.readonly``),
+refreshing the access token when Google answers 401.
+
+Tools: ``list_calendars``, ``list_events``, ``search_events``. It has no
+write tools, and the token could not write anyway.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import date, datetime, timedelta
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import quote
+
+import httpx
+
+SERVER_NAME = "jarvis_calendar"
+PROTOCOL_VERSION = "2025-06-18"
+_API = "https://www.googleapis.com/calendar/v3"
+_DESC_LIMIT = 300
+
+TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "list_calendars",
+        "description": "List the user's Google calendars (id, name, time zone).",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "list_events",
+        "description": (
+            "List Google Calendar events between start and end, ordered by start "
+            "time. Times are returned in the calendar's time zone (Asia/Seoul for "
+            "this user). Dates may be 'YYYY-MM-DD' or ISO 8601 date-times; a bare "
+            "date for `end` includes that whole day. Defaults: start = now, "
+            "end = start + 7 days, all calendars."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "start": {"type": "string", "description": "Range start"},
+                "end": {"type": "string", "description": "Range end"},
+                "calendar_id": {
+                    "type": "string",
+                    "description": "A calendar id, or 'all' (default)",
+                },
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 250},
+            },
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "search_events",
+        "description": (
+            "Full-text search of event titles, descriptions, locations and "
+            "attendees. Defaults: start = 1 year ago, end = 1 year ahead."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "start": {"type": "string"},
+                "end": {"type": "string"},
+                "calendar_id": {"type": "string"},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 100},
+            },
+            "required": ["query"],
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+]
+
+
+class ToolError(Exception):
+    """A user-facing tool failure (returned with ``isError: true``)."""
+
+
+# ---------------------------------------------------------------------------
+# Google Calendar API
+# ---------------------------------------------------------------------------
+
+
+def _credentials_path() -> str:
+    from openjarvis.connectors.oauth import resolve_google_credentials
+    from openjarvis.core.paths import get_config_dir
+
+    return resolve_google_credentials(
+        str(get_config_dir() / "connectors" / "gcalendar.json")
+    )
+
+
+def _api_get(token: str, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    resp = httpx.get(
+        f"{_API}{path}",
+        headers={"Authorization": f"Bearer {token}"},
+        params=params,
+        timeout=20.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _reauth_hint() -> str:
+    base = os.environ.get("OPENJARVIS_PUBLIC_URL", "").rstrip("/")
+    link = (
+        f"{base}/v1/connectors/gcalendar/oauth/start"
+        if base
+        else "Data Sources → Google Calendar → Connect"
+    )
+    return f"Google Calendar authorization expired or missing. Re-authorize: {link}"
+
+
+def _call(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    from openjarvis.connectors.google_auth import call_with_refresh
+
+    try:
+        return call_with_refresh(_api_get, _credentials_path(), path, params)
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code if exc.response is not None else 0
+        if status in (400, 401, 403):
+            raise ToolError(f"{_reauth_hint()} (HTTP {status})") from None
+        raise ToolError(f"Google Calendar API error: HTTP {status}") from None
+    except httpx.HTTPError as exc:
+        raise ToolError(f"Google Calendar API unreachable: {exc}") from None
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        raise ToolError(f"{_reauth_hint()} ({exc})") from None
+
+
+# ---------------------------------------------------------------------------
+# Tools
+# ---------------------------------------------------------------------------
+
+
+def _local_tz():
+    return datetime.now().astimezone().tzinfo
+
+
+def parse_time(
+    value: Optional[str], *, default: datetime, end_of_day: bool = False
+) -> datetime:
+    """'YYYY-MM-DD' or ISO date-time → aware datetime in the local zone."""
+    if not value:
+        return default
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            d = date.fromisoformat(text)
+            dt = datetime(d.year, d.month, d.day, tzinfo=_local_tz())
+            return dt + timedelta(days=1) if end_of_day else dt
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ToolError(
+            f"Invalid date/time {value!r}: use YYYY-MM-DD or ISO 8601"
+        ) from exc
+    return dt if dt.tzinfo else dt.replace(tzinfo=_local_tz())
+
+
+def _calendars() -> List[Dict[str, Any]]:
+    data = _call("/users/me/calendarList")
+    return [
+        c for c in data.get("items", []) if c.get("selected", True) or c.get("primary")
+    ]
+
+
+_WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
+
+
+def _weekday(start: Optional[str]) -> Optional[str]:
+    """Korean weekday of an event start (the model got weekdays wrong before)."""
+    if not start:
+        return None
+    try:
+        return _WEEKDAYS_KO[date.fromisoformat(start[:10]).weekday()]
+    except ValueError:
+        return None
+
+
+def _event_view(event: Dict[str, Any], calendar_name: str) -> Dict[str, Any]:
+    start = event.get("start", {})
+    end = event.get("end", {})
+    all_day = "date" in start and "dateTime" not in start
+    view: Dict[str, Any] = {
+        "title": event.get("summary") or "(no title)",
+        "start": start.get("dateTime") or start.get("date"),
+        "end": end.get("dateTime") or end.get("date"),
+        "all_day": all_day,
+        "calendar": calendar_name,
+    }
+    weekday = _weekday(view["start"])
+    if weekday:
+        view["weekday"] = weekday
+    if event.get("location"):
+        view["location"] = event["location"]
+    if event.get("description"):
+        view["description"] = event["description"][:_DESC_LIMIT]
+    attendees = [a.get("email") for a in event.get("attendees", []) if a.get("email")]
+    if attendees:
+        view["attendees"] = attendees[:10]
+    if all_day:
+        # Google's all-day end date is exclusive.
+        view["note"] = "all-day; end date is exclusive"
+    return view
+
+
+def _events(
+    *,
+    start: datetime,
+    end: datetime,
+    calendar_id: str,
+    max_results: int,
+    query: Optional[str] = None,
+) -> Dict[str, Any]:
+    if end <= start:
+        raise ToolError("end must be after start")
+    if calendar_id and calendar_id != "all":
+        calendars = [{"id": calendar_id, "summary": calendar_id}]
+    else:
+        calendars = _calendars()
+    events: List[Dict[str, Any]] = []
+    for cal in calendars:
+        params: Dict[str, Any] = {
+            "timeMin": start.isoformat(),
+            "timeMax": end.isoformat(),
+            "singleEvents": "true",
+            "orderBy": "startTime",
+            "maxResults": max_results,
+        }
+        if cal.get("timeZone"):
+            params["timeZone"] = cal["timeZone"]
+        if query:
+            params["q"] = query
+        cal_path = quote(str(cal["id"]), safe="")  # ids contain '#' and '@'
+        data = _call(f"/calendars/{cal_path}/events", params)
+        name = cal.get("summaryOverride") or cal.get("summary") or cal["id"]
+        events += [
+            _event_view(e, name)
+            for e in data.get("items", [])
+            if e.get("status") != "cancelled"
+        ]
+    events.sort(key=lambda e: str(e["start"]))
+    return {
+        "range": {"start": start.isoformat(), "end": end.isoformat()},
+        "count": min(len(events), max_results),
+        "events": events[:max_results],
+    }
+
+
+def tool_list_calendars(_: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "calendars": [
+            {
+                "id": c.get("id"),
+                "name": c.get("summaryOverride") or c.get("summary"),
+                "primary": bool(c.get("primary")),
+                "time_zone": c.get("timeZone"),
+            }
+            for c in _calendars()
+        ]
+    }
+
+
+def tool_list_events(args: Dict[str, Any]) -> Dict[str, Any]:
+    now = datetime.now(tz=_local_tz())
+    start = parse_time(args.get("start"), default=now)
+    end = parse_time(
+        args.get("end"), default=start + timedelta(days=7), end_of_day=True
+    )
+    return _events(
+        start=start,
+        end=end,
+        calendar_id=str(args.get("calendar_id") or "all"),
+        max_results=int(args.get("max_results") or 50),
+    )
+
+
+def tool_search_events(args: Dict[str, Any]) -> Dict[str, Any]:
+    query = str(args.get("query") or "").strip()
+    if not query:
+        raise ToolError("query is required")
+    now = datetime.now(tz=_local_tz())
+    start = parse_time(args.get("start"), default=now - timedelta(days=365))
+    end = parse_time(
+        args.get("end"), default=now + timedelta(days=365), end_of_day=True
+    )
+    return _events(
+        start=start,
+        end=end,
+        calendar_id=str(args.get("calendar_id") or "all"),
+        max_results=int(args.get("max_results") or 25),
+        query=query,
+    )
+
+
+HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+    "list_calendars": tool_list_calendars,
+    "list_events": tool_list_events,
+    "search_events": tool_search_events,
+}
+
+
+# ---------------------------------------------------------------------------
+# MCP over stdio (newline-delimited JSON-RPC 2.0)
+# ---------------------------------------------------------------------------
+
+
+def handle(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return the JSON-RPC response for *message*, or None for notifications."""
+    method = message.get("method")
+    msg_id = message.get("id")
+    if msg_id is None:  # notification (e.g. notifications/initialized)
+        return None
+
+    def ok(result: Any) -> Dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+    if method == "initialize":
+        requested = (message.get("params") or {}).get("protocolVersion")
+        return ok(
+            {
+                "protocolVersion": requested or PROTOCOL_VERSION,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": SERVER_NAME, "version": "1.0.0"},
+            }
+        )
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        return ok({"tools": TOOLS})
+    if method == "tools/call":
+        params = message.get("params") or {}
+        name = params.get("name")
+        handler = HANDLERS.get(str(name))
+        if handler is None:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32602, "message": f"Unknown tool: {name}"},
+            }
+        try:
+            payload = handler(params.get("arguments") or {})
+            text, is_error = json.dumps(payload, ensure_ascii=False), False
+        except ToolError as exc:
+            text, is_error = str(exc), True
+        except Exception as exc:  # noqa: BLE001 - never kill the server
+            text, is_error = f"Unexpected error: {type(exc).__name__}: {exc}", True
+        return ok({"content": [{"type": "text", "text": text}], "isError": is_error})
+    return {
+        "jsonrpc": "2.0",
+        "id": msg_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            response: Optional[Dict[str, Any]] = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": "Parse error"},
+            }
+        else:
+            response = handle(message) if isinstance(message, dict) else None
+        if response is not None:
+            sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

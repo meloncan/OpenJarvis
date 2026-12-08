@@ -22,6 +22,7 @@ import logging
 import os
 import shutil
 import signal
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -89,6 +90,8 @@ class ClaudeCliSettings:
     timeout_s: float = 180.0
     queue_wait_s: float = 30.0
     tools: Tuple[str, ...] = ("WebSearch", "WebFetch")
+    # Read-only Google Calendar MCP server (openjarvis.mcp.calendar_stdio).
+    calendar: bool = False
     persona_file: Optional[Path] = None
     work_dir: Path = field(default_factory=lambda: _config_dir() / "claude_cli")
 
@@ -119,6 +122,7 @@ def load_settings() -> ClaudeCliSettings:
     settings.queue_wait_s = float(data.get("queue_wait_seconds", settings.queue_wait_s))
     if "tools" in data:
         settings.tools = tuple(str(t).strip() for t in data["tools"] if str(t).strip())
+    settings.calendar = bool(data.get("calendar", False))
     if data.get("persona_file"):
         settings.persona_file = Path(str(data["persona_file"])).expanduser()
     return settings
@@ -148,6 +152,45 @@ def child_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return env
 
 
+CALENDAR_SERVER = "jarvis_calendar"
+CALENDAR_TOOLS = ("list_calendars", "list_events", "search_events")
+
+
+def mcp_config_path(settings: ClaudeCliSettings) -> Path:
+    return settings.work_dir / "mcp.json"
+
+
+def write_mcp_config(settings: ClaudeCliSettings) -> Optional[Path]:
+    """MCP servers handed to the CLI (only ours, via --strict-mcp-config)."""
+    if not settings.calendar:
+        return None
+    env: Dict[str, str] = {}
+    for key in ("OPENJARVIS_HOME", "OPENJARVIS_PUBLIC_URL"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    config = {
+        "mcpServers": {
+            CALENDAR_SERVER: {
+                "type": "stdio",
+                "command": sys.executable,
+                "args": ["-m", "openjarvis.mcp.calendar_stdio"],
+                "env": env,
+            }
+        }
+    }
+    path = mcp_config_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config, indent=1), encoding="utf-8")
+    return path
+
+
+def allowed_tools(settings: ClaudeCliSettings) -> List[str]:
+    names = list(settings.tools)
+    if settings.calendar:
+        names += [f"mcp__{CALENDAR_SERVER}__{t}" for t in CALENDAR_TOOLS]
+    return names
+
+
 def build_args(
     executable: str,
     settings: ClaudeCliSettings,
@@ -168,19 +211,21 @@ def build_args(
         model,
         "--append-system-prompt-file",
         str(settings.persona_path),
-        # Isolation: no user/project settings (hooks, plugins), no MCP servers.
-        # Not --bare: that mode ignores the subscription login.
+        # Isolation: no user/project settings (hooks, plugins) and only our own
+        # MCP servers. Not --bare: that mode ignores the subscription login.
         "--setting-sources",
         "",
         "--strict-mcp-config",
         "--tools",
         tools,
         "--allowedTools",
-        tools,
+        ",".join(allowed_tools(settings)),
         # Non-interactive: anything outside --allowedTools is denied.
         "--permission-mode",
         "dontAsk",
     ]
+    if settings.calendar:
+        args += ["--mcp-config", str(mcp_config_path(settings))]
     if resume:
         args += ["--resume", resume]
     if not persist:
@@ -420,6 +465,7 @@ async def _run_cli_owned(
     settings.work_dir.mkdir(parents=True, exist_ok=True)
     if not settings.persona_path.exists():
         settings.persona_path.write_text(_DEFAULT_PERSONA, encoding="utf-8")
+    write_mcp_config(settings)
 
     await _acquire_run_slot(settings.queue_wait_s)
     proc: Optional[asyncio.subprocess.Process] = None

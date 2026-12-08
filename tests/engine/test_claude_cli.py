@@ -509,3 +509,38 @@ def test_client_disconnect_under_uvicorn_frees_the_lock(fake, monkeypatch):
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+def test_calendar_mcp_is_wired_in_read_only(fake, monkeypatch):
+    settings, calls = fake
+    settings.calendar = True
+    monkeypatch.setenv("OPENJARVIS_PUBLIC_URL", "https://mac.example.ts.net")
+    engine = cc.ClaudeCliEngine(settings)
+    asyncio.run(_collect(engine, _msgs(("user", "이번 주 일정?")), "c"))
+    args = calls()[0]["args"]
+    assert "--strict-mcp-config" in args  # only our server
+    config_path = args[args.index("--mcp-config") + 1]
+    config = json.loads(open(config_path, encoding="utf-8").read())
+    server = config["mcpServers"]["jarvis_calendar"]
+    assert server["command"] == sys.executable
+    assert server["args"] == ["-m", "openjarvis.mcp.calendar_stdio"]
+    assert server["env"]["OPENJARVIS_PUBLIC_URL"] == "https://mac.example.ts.net"
+    allowed = args[args.index("--allowedTools") + 1].split(",")
+    assert allowed == [
+        "WebSearch",
+        "WebFetch",
+        "mcp__jarvis_calendar__list_calendars",
+        "mcp__jarvis_calendar__list_events",
+        "mcp__jarvis_calendar__search_events",
+    ]
+    assert args[args.index("--tools") + 1] == "WebSearch,WebFetch"  # built-ins only
+
+
+def test_calendar_off_by_default(fake, tmp_path, monkeypatch):
+    settings, calls = fake
+    engine = cc.ClaudeCliEngine(settings)
+    asyncio.run(_collect(engine, _msgs(("user", "hi")), "c"))
+    assert "--mcp-config" not in calls()[0]["args"]
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+    (tmp_path / "claude-cli.toml").write_text("enabled = true\ncalendar = true\n")
+    assert cc.load_settings().calendar is True
