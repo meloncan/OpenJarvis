@@ -319,16 +319,32 @@ def _kill_group(proc: asyncio.subprocess.Process) -> None:
                 pass
 
 
+def _hard_kill(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+
+
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
     _kill_group(proc)
     try:
         await asyncio.wait_for(proc.wait(), timeout=3)
     except asyncio.TimeoutError:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            proc.kill()
+        _hard_kill(proc)
         await proc.wait()
+    except asyncio.CancelledError:
+        # Cancelled again mid-cleanup: don't leave the CLI running.
+        _hard_kill(proc)
+        raise
+
+
+_DONE = object()
 
 
 async def run_cli(
@@ -342,9 +358,62 @@ async def run_cli(
     """Run the CLI once. Yields ``("text", str)`` chunks, then ``("result", dict)``.
 
     Raises :class:`ClaudeCliError` on timeout, non-zero exit, a missing result
-    event or an error result. Closing the generator early (client went away)
-    kills the process.
+    event or an error result.
+
+    The process and the run lock are owned by a separate task, not by this
+    generator. A streaming response whose client went away may leave this
+    generator suspended and never closed. The task still finishes when the
+    CLI exits or times out, and it always releases the lock. Closing or
+    cancelling this generator cancels the task, which kills the process at
+    once.
     """
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def pump() -> None:
+        try:
+            async for item in _run_cli_owned(
+                prompt, model=model, settings=settings, resume=resume, persist=persist
+            ):
+                queue.put_nowait(item)
+        except BaseException as exc:  # incl. CancelledError: hand it over
+            queue.put_nowait(exc)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+        finally:
+            queue.put_nowait(_DONE)
+
+    task = asyncio.create_task(pump())
+    try:
+        while True:
+            item = await queue.get()
+            if item is _DONE:
+                break
+            if isinstance(item, BaseException):
+                if isinstance(item, asyncio.CancelledError):
+                    break
+                raise item
+            yield item
+    finally:
+        if not task.done():
+            task.cancel()
+            # shield: if this consumer is cancelled again while waiting (anyio
+            # re-delivers cancellation on every await), don't forward a second
+            # cancel into the task's cleanup.
+            try:
+                await asyncio.shield(task)
+            except BaseException:  # noqa: BLE001 - cleanup only
+                pass
+
+
+async def _run_cli_owned(
+    prompt: str,
+    *,
+    model: str,
+    settings: ClaudeCliSettings,
+    resume: Optional[str] = None,
+    persist: bool = True,
+) -> AsyncIterator[Tuple[str, Any]]:
+    """Process + lock lifetime. Only ever iterated to the end by ``pump``."""
     executable = find_executable(settings.executable)
     if executable is None:
         raise ClaudeCliError("claude executable not found")
@@ -422,11 +491,14 @@ async def run_cli(
             f"Claude CLI timed out after {settings.timeout_s:.0f}s"
         ) from None
     finally:
-        if proc is not None:
-            await _terminate(proc)
-        if stderr_task is not None and not stderr_task.done():
-            stderr_task.cancel()
-        _RUN_LOCK.release()
+        try:
+            if proc is not None:
+                await _terminate(proc)
+        finally:
+            # Always, even if the cleanup above is itself cancelled.
+            if stderr_task is not None and not stderr_task.done():
+                stderr_task.cancel()
+            _RUN_LOCK.release()
 
 
 # ---------------------------------------------------------------------------

@@ -123,6 +123,7 @@ How it runs:
 - Requests without a `conversation_id` run with `--no-session-persistence`.
 - Limits: timeout (`timeout_seconds`, default 180), one run at a time (others wait `queue_wait_seconds`, default 30, then fail "busy"). On client disconnect or timeout the process group is killed.
 - A non-zero exit, a missing `result` event or `is_error` is reported as an error.
+- The process and the run lock belong to a separate asyncio task, not to the response generator. A browser that disconnects can leave the generator unclosed, and anyio delivers cancellation more than once. The old design leaked the lock and every later request failed with "busy" (seen live 2026-12-08). Cleanup is shielded, and the lock is released in a `finally`. Regression tests: `test_abandoned_stream_*` and `test_client_disconnect_under_uvicorn_*`.
 - Events (CLI 2.1.339): text deltas are `stream_event` → `content_block_delta` → `text_delta`. The final event is `type: result` with `result`, `session_id`, `is_error`, `subtype`.
 
 Config: `~/.openjarvis/claude-cli.toml` (`enabled`, `models`, `timeout_seconds`, `queue_wait_seconds`, `tools`, optional `executable`, `persona_file`). The persona is `~/.openjarvis/claude_cli/persona.md`. The CLI pins the system prompt at a session's first request, so persona edits apply to new chats only.

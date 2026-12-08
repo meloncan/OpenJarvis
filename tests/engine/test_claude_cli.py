@@ -282,6 +282,37 @@ def test_task_cancellation_kills_the_process(fake, monkeypatch):
     assert not cc._RUN_LOCK.locked()
 
 
+@pytest.mark.parametrize("mode", ["ok", "slow"])
+def test_abandoned_stream_still_releases_the_lock(fake, monkeypatch, mode):
+    """Regression: a client that disconnects can leave the response generator
+    suspended and never closed. The run must still end (CLI exit or timeout)
+    and free the lock, or every later request fails with "busy"."""
+    settings, calls = fake
+    settings.timeout_s = 2
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
+    engine = cc.ClaudeCliEngine(settings)
+
+    async def main():
+        gen = engine.stream_events(
+            _msgs(("user", "hi")), model="claudecli:sonnet", conversation_id="c"
+        )
+        assert await gen.__anext__() == ("text", "안녕")
+        # Never iterate or close `gen` again (it stays referenced here).
+        for _ in range(100):
+            if not cc._RUN_LOCK.locked():
+                break
+            await asyncio.sleep(0.05)
+        assert not cc._RUN_LOCK.locked()
+        assert _wait_dead(calls()[0]["pid"])
+        # A new request goes through.
+        monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
+        text, _ = await _collect(engine, _msgs(("user", "again")), "d")
+        assert text == "안녕하세요"
+        del gen
+
+    asyncio.run(main())
+
+
 def test_only_one_run_at_a_time(fake, monkeypatch):
     settings, calls = fake
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "cancel")
@@ -410,3 +441,71 @@ def test_models_list_marks_cli_models(client):
     assert owners["claudecli:sonnet"] == "claude_cli"
     assert owners["claudecli:opus"] == "claude_cli"
     assert owners["qwen3.5:9b"] == "openjarvis"
+
+
+def test_client_disconnect_under_uvicorn_frees_the_lock(fake, monkeypatch):
+    """Regression (seen live): a browser that disconnects mid-stream left the
+    run lock held, so every later request failed with "busy". TestClient
+    can't disconnect, so this runs a real uvicorn server."""
+    import threading
+
+    import httpx
+    import uvicorn
+    from fastapi import FastAPI
+
+    from openjarvis.engine.multi import MultiEngine
+    from openjarvis.server.routes import router
+
+    settings, calls = fake
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "cancel")
+
+    class _Local:
+        engine_id = "ollama"
+        is_cloud = False
+
+        def list_models(self):
+            return ["qwen3.5:9b"]
+
+        def health(self):
+            return True
+
+        def can_serve(self, model):
+            return True
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.engine = MultiEngine(
+        [("ollama", _Local()), ("claude_cli", cc.ClaudeCliEngine(settings))]
+    )
+    app.state.agent = None
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        body = {
+            "model": "claudecli:sonnet",
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": True,
+            "conversation_id": "c",
+        }
+        with httpx.Client(timeout=30) as client:
+            with client.stream(
+                "POST", f"http://127.0.0.1:{port}/v1/chat/completions", json=body
+            ) as resp:
+                for line in resp.iter_lines():
+                    if '"content":"' in line:
+                        break  # leave mid-stream
+        for _ in range(100):
+            if not cc._RUN_LOCK.locked():
+                break
+            time.sleep(0.05)
+        assert not cc._RUN_LOCK.locked()
+        assert _wait_dead(calls()[0]["pid"])
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
