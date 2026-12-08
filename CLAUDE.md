@@ -161,6 +161,10 @@ Mac mini control (2026-12-08): `src/openjarvis/mcp/mac_stdio.py`, enabled with `
 - One-time Mac setup for the Chrome tools:
   1. macOS Automation permission for controlling Google Chrome.
   2. Chrome → View → Developer → "Allow JavaScript from Apple Events".
+  Done 2026-12-08 without a screen: with Chrome quit, `browser.allow_javascript_apple_events = true` was written to
+  `Default/Preferences` (not a MAC-protected pref; backup in `~/.openjarvis/backups/`), plus
+  `defaults write com.google.Chrome AutoplayAllowed -bool true` so script-opened tabs play sound.
+  Live chat check with Haiku: play, quieter, 꺼줘, 다시 실행해, 다음 곡 all worked (audio on the built-in speaker).
 - Tests: `tests/mcp/test_mac_stdio.py` fakes osascript and the API. Live volume check: 33 → 35 → 33 via chat.
 
 Why not the claude.ai Google Calendar connector: headless `claude -p` loads claude.ai connectors only with user settings. That also loads every user plugin, hook and MCP server (one test request created a 260k-token cache). In `-p` mode the CLI does not wait for connectors either: they appeared only when slow, failing plugin servers delayed startup (tested 2026-12-08, CLI 2.1.339). This was not deterministic.
