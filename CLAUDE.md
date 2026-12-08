@@ -144,11 +144,13 @@ Calendar (2026-12-08): `src/openjarvis/mcp/calendar_stdio.py` is a small read-on
 - Auth failures return the re-auth link (Testing-mode tokens expire every 7 days).
 - Tests: `tests/mcp/test_calendar_stdio.py` and `test_calendar_mcp_*` in `tests/engine/test_claude_cli.py`.
 
-Adding events (2026-12-08): `claude-cli.toml` `calendar_write = true` exposes `draft_event` and `confirm_event` (the MCP env sets `JARVIS_CALENDAR_WRITE=1`).
-- `draft_event` validates the event and stores it in `~/.openjarvis/claude_cli/calendar_drafts.json` (0600, 10-minute TTL). It creates nothing.
-- `confirm_event(draft_id)` posts exactly the stored body. It is refused when the draft came from the same server process. The CLI spawns one MCP process per user turn, so the user's "yes" must arrive in a new message.
-- There are no update or delete tools.
-- The scope adds `calendar.events` (`connectors/oauth.py`), next to `calendar.readonly`, which `calendarList` needs. A 403 "insufficient scopes" returns the re-auth link.
+Changing events (2026-12-08): `claude-cli.toml` `calendar_write = true` exposes `draft_event`, `draft_update` and `draft_delete`, plus `confirm_change` (the MCP env sets `JARVIS_CALENDAR_WRITE=1`).
+- A draft is validated and stored in `~/.openjarvis/claude_cli/calendar_drafts.json` (0600, 10-minute TTL). It changes nothing and returns a preview (update drafts show before/after).
+- `confirm_change(draft_id)` applies exactly the stored change. It is refused when the draft came from the same server process. The CLI spawns one MCP process per user turn, so the user's "yes" must arrive in a new message.
+- Update and delete send the event etag as `If-Match`. A 412 means "changed elsewhere, draft again".
+- Only primary-calendar events get an `event_id` in list/search results, so holiday calendars stay read-only. Recurring instances change one occurrence.
+- Scope: `calendar.events` (`connectors/oauth.py`), next to `calendar.readonly`, which `calendarList` needs. A 403 "insufficient scopes" returns the re-auth link.
+- Live check: add, then move to 16:00, then delete, each confirmed in the next message. Google shows the test event deleted.
 
 Why not the claude.ai Google Calendar connector: headless `claude -p` loads claude.ai connectors only with user settings. That also loads every user plugin, hook and MCP server (one test request created a 260k-token cache). In `-p` mode the CLI does not wait for connectors either: they appeared only when slow, failing plugin servers delayed startup (tested 2026-12-08, CLI 2.1.339). This was not deterministic.
 

@@ -235,13 +235,17 @@ def test_write_tools_only_when_enabled(creds, monkeypatch):
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": {"name": "confirm_event", "arguments": {"draft_id": "x"}},
+            "params": {"name": "confirm_change", "arguments": {"draft_id": "x"}},
         }
     )
     assert unknown["error"]["code"] == -32602  # unknown tool
     monkeypatch.setenv("JARVIS_CALENDAR_WRITE", "1")
-    assert {"draft_event", "confirm_event"} <= _tool_names()
-    assert not {"update_event", "delete_event"} & _tool_names()
+    assert {
+        "draft_event",
+        "draft_update",
+        "draft_delete",
+        "confirm_change",
+    } <= _tool_names()
 
 
 def test_draft_adds_nothing_and_confirm_needs_a_new_turn(
@@ -264,13 +268,13 @@ def test_draft_adds_nothing_and_confirm_needs_a_new_turn(
     assert oct(drafts_file.stat().st_mode & 0o777) == "0o600"
 
     # Same process (= same CLI turn): refused.
-    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    is_error, text = _call("confirm_change", {"draft_id": draft["draft_id"]})
     assert is_error and "wait for their explicit confirmation" in text
     assert not post.called
 
     # Next turn = a new server process.
     monkeypatch.setattr(cal, "RUN_ID", "next-turn")
-    is_error, added = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    is_error, added = _call("confirm_change", {"draft_id": draft["draft_id"]})
     assert not is_error and added["status"] == "ADDED"
     body = json.loads(post.calls[0].request.content)
     assert body == {
@@ -280,7 +284,7 @@ def test_draft_adds_nothing_and_confirm_needs_a_new_turn(
         "location": "강남",
     }
     # One draft, one event.
-    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    is_error, text = _call("confirm_change", {"draft_id": draft["draft_id"]})
     assert is_error and "Unknown or expired draft" in text
     assert post.call_count == 1
 
@@ -292,7 +296,7 @@ def test_all_day_draft_uses_exclusive_end(writable):
     assert draft["when"] == "2026-12-24 (목) all day – 2026-12-26 (토)"
     stored = json.loads(
         (writable.parent.parent / "claude_cli" / "calendar_drafts.json").read_text()
-    )[draft["draft_id"]]["event"]
+    )[draft["draft_id"]]["body"]
     assert stored["start"] == {"date": "2026-12-24"}
     assert stored["end"] == {"date": "2026-12-27"}
 
@@ -302,7 +306,7 @@ def test_drafts_expire(writable, monkeypatch):
     monkeypatch.setattr(cal, "RUN_ID", "later")
     real_time = cal.time.time
     monkeypatch.setattr(cal.time, "time", lambda: real_time() + cal.DRAFT_TTL_S + 1)
-    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    is_error, text = _call("confirm_change", {"draft_id": draft["draft_id"]})
     assert is_error and "expired" in text
 
 
@@ -340,7 +344,7 @@ def test_confirm_without_write_scope_asks_for_reauth(writable, respx_mock, monke
     )
     _, draft = _call("draft_event", {"title": "x", "start": "2026-12-09T09:00"})
     monkeypatch.setattr(cal, "RUN_ID", "later")
-    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    is_error, text = _call("confirm_change", {"draft_id": draft["draft_id"]})
     assert is_error and "authorization expired" in text and "oauth/start" in text
 
 
@@ -354,5 +358,122 @@ def test_api_validation_error_is_not_reported_as_auth(
     )
     _, draft = _call("draft_event", {"title": "x", "start": "2026-12-09T09:00"})
     monkeypatch.setattr(cal, "RUN_ID", "later")
-    is_error, text = _call("confirm_event", {"draft_id": draft["draft_id"]})
+    is_error, text = _call("confirm_change", {"draft_id": draft["draft_id"]})
     assert is_error and text.endswith("HTTP 400: Invalid start time.")
+
+
+# -- update / delete ---------------------------------------------------------
+
+EVENT = {
+    "id": "ev42",
+    "etag": '"e1"',
+    "summary": "치과",
+    "start": {"dateTime": "2026-12-09T15:00:00+09:00", "timeZone": "Asia/Seoul"},
+    "end": {"dateTime": "2026-12-09T16:00:00+09:00", "timeZone": "Asia/Seoul"},
+    "location": "강남",
+}
+
+
+def _next_turn(monkeypatch):
+    monkeypatch.setattr(cal, "RUN_ID", f"turn-{cal.secrets.token_hex(2)}")
+
+
+def test_list_exposes_event_ids_only_for_the_primary_calendar(writable, respx_mock):
+    _calendar_list(respx_mock)
+    respx_mock.get(f"{API}/calendars/me%40example.com/events").mock(
+        return_value=httpx.Response(200, json={"items": [EVENT]})
+    )
+    respx_mock.get(url__regex=rf"{API}/calendars/ko\.south_korea.*/events").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": "h1",
+                        "summary": "성탄절",
+                        "start": {"date": "2026-12-25"},
+                        "end": {"date": "2026-12-26"},
+                    }
+                ]
+            },
+        )
+    )
+    _, data = _call("list_events", {"start": "2026-12-08", "end": "2026-12-31"})
+    by_title = {e["title"]: e for e in data["events"]}
+    assert by_title["치과"]["event_id"] == "ev42"
+    assert "event_id" not in by_title["성탄절"]
+
+
+def test_update_moves_time_keeping_duration_with_etag(
+    writable, respx_mock, monkeypatch
+):
+    respx_mock.get(f"{API}/calendars/primary/events/ev42").mock(
+        return_value=httpx.Response(200, json=EVENT)
+    )
+    patch = respx_mock.patch(f"{API}/calendars/primary/events/ev42").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                **EVENT,
+                "start": {"dateTime": "2026-12-09T17:00:00+09:00"},
+                "end": {"dateTime": "2026-12-09T18:00:00+09:00"},
+            },
+        )
+    )
+    _, draft = _call("draft_update", {"event_id": "ev42", "start": "2026-12-09T17:00"})
+    assert draft["before"]["when"] == "2026-12-09 (수) 15:00–16:00"
+    assert draft["after"]["when"] == "2026-12-09 (수) 17:00–18:00"
+    assert "nothing was changed" in draft["status"] and not patch.called
+
+    is_error, _ = _call("confirm_change", {"draft_id": draft["draft_id"]})
+    assert is_error and not patch.called  # same turn
+
+    _next_turn(monkeypatch)
+    is_error, done = _call("confirm_change", {"draft_id": draft["draft_id"]})
+    assert not is_error and done["status"] == "UPDATED"
+    req = patch.calls[0].request
+    assert req.headers["If-Match"] == '"e1"'
+    assert json.loads(req.content) == {
+        "start": {"dateTime": "2026-12-09T17:00:00+09:00", "timeZone": "Asia/Seoul"},
+        "end": {"dateTime": "2026-12-09T18:00:00+09:00", "timeZone": "Asia/Seoul"},
+    }
+
+
+def test_update_title_and_clear_location(writable, respx_mock):
+    respx_mock.get(f"{API}/calendars/primary/events/ev42").mock(
+        return_value=httpx.Response(200, json=EVENT)
+    )
+    _, draft = _call(
+        "draft_update", {"event_id": "ev42", "title": "치과 검진", "location": ""}
+    )
+    assert draft["after"]["title"] == "치과 검진" and "location" not in draft["after"]
+    is_error, text = _call("draft_update", {"event_id": "ev42"})
+    assert is_error and "Nothing to change" in text
+
+
+def test_delete_with_etag_and_conflict(writable, respx_mock, monkeypatch):
+    respx_mock.get(f"{API}/calendars/primary/events/ev42").mock(
+        return_value=httpx.Response(200, json=EVENT)
+    )
+    delete = respx_mock.delete(f"{API}/calendars/primary/events/ev42").mock(
+        side_effect=[httpx.Response(412), httpx.Response(204)]
+    )
+    _, draft = _call("draft_delete", {"event_id": "ev42"})
+    assert draft["action"] == "DELETE" and "nothing was deleted" in draft["status"]
+    assert draft["when"] == "2026-12-09 (수) 15:00–16:00"
+    _next_turn(monkeypatch)
+    is_error, text = _call("confirm_change", {"draft_id": draft["draft_id"]})
+    assert is_error and "changed elsewhere" in text  # 412: not overwritten
+    _, draft2 = _call("draft_delete", {"event_id": "ev42"})
+    _next_turn(monkeypatch)
+    is_error, done = _call("confirm_change", {"draft_id": draft2["draft_id"]})
+    assert not is_error and done["status"] == "DELETED" and done["title"] == "치과"
+    assert delete.calls[-1].request.headers["If-Match"] == '"e1"'
+
+
+def test_missing_event_is_reported(writable, respx_mock):
+    respx_mock.get(f"{API}/calendars/primary/events/gone").mock(
+        return_value=httpx.Response(404)
+    )
+    is_error, text = _call("draft_delete", {"event_id": "gone"})
+    assert is_error and "Event not found" in text

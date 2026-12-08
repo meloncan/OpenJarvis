@@ -7,17 +7,20 @@ live with the OAuth tokens from Data Sources
 refreshing the access token when Google answers 401.
 
 Tools: ``list_calendars``, ``list_events``, ``search_events``. With
-``JARVIS_CALENDAR_WRITE=1`` it also offers ``draft_event`` / ``confirm_event``.
-Those add an event only in two steps the server enforces:
+``JARVIS_CALENDAR_WRITE=1`` it also offers ``draft_event``, ``draft_update``,
+``draft_delete`` and ``confirm_change``. Every change takes two steps the
+server enforces:
 
-1. ``draft_event`` validates and stores a draft, then returns it. It creates
-   nothing.
-2. ``confirm_event(draft_id)`` creates exactly the stored draft. It is refused
-   when the draft was made by this same server process. The CLI starts one
-   process per user turn, so confirmation always needs a new user message
-   (the user's "yes"). Drafts expire after 10 minutes.
+1. A ``draft_*`` tool validates and stores the change, then returns a preview.
+   It changes nothing.
+2. ``confirm_change(draft_id)`` applies exactly the stored change. It is
+   refused when the draft was made by this same server process. The CLI
+   starts one process per user turn, so confirmation always needs a new user
+   message (the user's "yes"). Drafts expire after 10 minutes.
 
-There are no update or delete tools.
+Updates and deletes send the event's etag (``If-Match``), so an event changed
+elsewhere after the draft is not overwritten. Only the primary calendar is
+writable.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ import secrets
 import sys
 import time
 from datetime import date, datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import httpx
@@ -90,15 +93,18 @@ TOOLS: List[Dict[str, Any]] = [
 ]
 
 
+_CONFIRM_NOTE = (
+    "Nothing is changed yet. Show the user the returned preview (title, date, "
+    "weekday, time) and ask them to confirm. Then STOP and wait for their reply."
+)
 WRITE_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "draft_event",
         "description": (
-            "Step 1 of adding an event: validate and save a DRAFT. Nothing is "
-            "added to the calendar yet. Show the user the returned summary "
-            "(title, date, weekday, time) and ask them to confirm. Then STOP and "
-            "wait for their reply. A bare date (YYYY-MM-DD) for start makes an "
-            "all-day event. Default end: start + 1 hour (all-day: same day)."
+            "Draft ADDING an event to the primary calendar. "
+            + _CONFIRM_NOTE
+            + " A bare date (YYYY-MM-DD) for start makes an all-day event. "
+            "Default end: start + 1 hour (all-day: same day)."
         ),
         "inputSchema": {
             "type": "object",
@@ -113,11 +119,45 @@ WRITE_TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
-        "name": "confirm_event",
+        "name": "draft_update",
         "description": (
-            "Step 2: add a previously drafted event to the calendar. Call this "
-            "only after the user explicitly confirmed the draft in a NEW "
-            "message. It is rejected in the same turn as draft_event."
+            "Draft CHANGING an existing event (event_id from list_events/"
+            "search_events; only events that have an event_id are editable). "
+            + _CONFIRM_NOTE
+            + " Pass only the fields to change. A new start without end keeps "
+            'the event\'s duration. Use "" to clear location/description.'
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "event_id": {"type": "string"},
+                "title": {"type": "string"},
+                "start": {"type": "string"},
+                "end": {"type": "string"},
+                "location": {"type": "string"},
+                "description": {"type": "string"},
+            },
+            "required": ["event_id"],
+        },
+    },
+    {
+        "name": "draft_delete",
+        "description": (
+            "Draft DELETING an event (event_id from list_events/search_events). "
+            "For a recurring event this deletes only that occurrence. " + _CONFIRM_NOTE
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"event_id": {"type": "string"}},
+            "required": ["event_id"],
+        },
+    },
+    {
+        "name": "confirm_change",
+        "description": (
+            "Apply a drafted add/update/delete. Call this only after the user "
+            "explicitly confirmed the draft in a NEW message. It is rejected in "
+            "the same turn as the draft."
         ),
         "inputSchema": {
             "type": "object",
@@ -166,15 +206,21 @@ def _api_get(token: str, path: str, params: Optional[Dict[str, Any]] = None) -> 
     return resp.json()
 
 
-def _api_post(token: str, path: str, body: Dict[str, Any]) -> Any:
-    resp = httpx.post(
-        f"{_API}{path}",
-        headers={"Authorization": f"Bearer {token}"},
-        json=body,
-        timeout=20.0,
+def _api_write(
+    token: str,
+    method: str,
+    path: str,
+    body: Optional[Dict[str, Any]],
+    etag: Optional[str],
+) -> Any:
+    headers = {"Authorization": f"Bearer {token}"}
+    if etag:
+        headers["If-Match"] = etag
+    resp = httpx.request(
+        method, f"{_API}{path}", headers=headers, json=body, timeout=20.0
     )
     resp.raise_for_status()
-    return resp.json()
+    return resp.json() if resp.content else {}
 
 
 def _reauth_hint() -> str:
@@ -191,13 +237,18 @@ def _call(
     path: str,
     params: Optional[Dict[str, Any]] = None,
     *,
+    method: str = "GET",
     body: Optional[Dict[str, Any]] = None,
+    etag: Optional[str] = None,
 ) -> Any:
     from openjarvis.connectors.google_auth import call_with_refresh
 
+    write = method != "GET"
     try:
-        if body is not None:
-            return call_with_refresh(_api_post, _credentials_path(), path, body)
+        if write:
+            return call_with_refresh(
+                _api_write, _credentials_path(), method, path, body, etag
+            )
         return call_with_refresh(_api_get, _credentials_path(), path, params)
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code if exc.response is not None else 0
@@ -210,8 +261,15 @@ def _call(
             status == 403 and "insufficient" in detail.lower()
         ):  # missing scope (e.g. write) also needs a new consent
             raise ToolError(f"{_reauth_hint()} (HTTP {status})") from None
-        if status == 400 and body is None:
+        if status == 400 and not write:
             raise ToolError(f"{_reauth_hint()} (HTTP {status})") from None
+        if status == 412:
+            raise ToolError(
+                "The event was changed elsewhere after the draft. Look it up "
+                "again, make a new draft and ask the user again."
+            ) from None
+        if status in (404, 410):
+            raise ToolError("Event not found (it may have been deleted).") from None
         raise ToolError(
             f"Google Calendar API error: HTTP {status}"
             + (f": {detail}" if detail else "")
@@ -271,7 +329,9 @@ def _weekday(start: Optional[str]) -> Optional[str]:
         return None
 
 
-def _event_view(event: Dict[str, Any], calendar_name: str) -> Dict[str, Any]:
+def _event_view(
+    event: Dict[str, Any], calendar_name: str, *, editable: bool = False
+) -> Dict[str, Any]:
     start = event.get("start", {})
     end = event.get("end", {})
     all_day = "date" in start and "dateTime" not in start
@@ -295,6 +355,10 @@ def _event_view(event: Dict[str, Any], calendar_name: str) -> Dict[str, Any]:
     if all_day:
         # Google's all-day end date is exclusive.
         view["note"] = "all-day; end date is exclusive"
+    if editable and event.get("id"):
+        view["event_id"] = event["id"]
+        if event.get("recurringEventId"):
+            view["recurring"] = True
     return view
 
 
@@ -328,8 +392,11 @@ def _events(
         cal_path = quote(str(cal["id"]), safe="")  # ids contain '#' and '@'
         data = _call(f"/calendars/{cal_path}/events", params)
         name = cal.get("summaryOverride") or cal.get("summary") or cal["id"]
+        editable = write_enabled() and (
+            bool(cal.get("primary")) or cal["id"] == "primary"
+        )
         events += [
-            _event_view(e, name)
+            _event_view(e, name, editable=editable)
             for e in data.get("items", [])
             if e.get("status") != "cancelled"
         ]
@@ -387,7 +454,7 @@ def tool_search_events(args: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
-# -- adding events (two steps) ------------------------------------------------
+# -- changing events (two steps) ---------------------------------------------
 
 
 def _drafts_path():
@@ -419,6 +486,14 @@ def _save_drafts(drafts: Dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _store_draft(draft: Dict[str, Any]) -> str:
+    drafts = _load_drafts()
+    draft_id = secrets.token_hex(4)
+    drafts[draft_id] = {"created": time.time(), "run": RUN_ID, **draft}
+    _save_drafts(drafts)
+    return draft_id
+
+
 def _when_text(event: Dict[str, Any]) -> str:
     start, end = event["start"], event["end"]
     if "date" in start:
@@ -428,11 +503,59 @@ def _when_text(event: Dict[str, Any]) -> str:
         if last > first:
             text += f" – {last.isoformat()} ({_WEEKDAYS_KO[last.weekday()]})"
         return text
-    s = datetime.fromisoformat(start["dateTime"])
-    e = datetime.fromisoformat(end["dateTime"])
+    s = datetime.fromisoformat(start["dateTime"]).astimezone(_local_tz())
+    e = datetime.fromisoformat(end["dateTime"]).astimezone(_local_tz())
     text = f"{s:%Y-%m-%d} ({_WEEKDAYS_KO[s.weekday()]}) {s:%H:%M}–"
     text += f"{e:%H:%M}" if e.date() == s.date() else f"{e:%Y-%m-%d %H:%M}"
     return text
+
+
+def _summary(event: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {
+        "title": event.get("summary") or "(no title)",
+        "when": _when_text(event),
+    }
+    for key in ("location", "description"):
+        if event.get(key):
+            out[key] = event[key]
+    return out
+
+
+_TZ_NAME = "Asia/Seoul"
+
+
+def _time_fields(
+    raw_start: str, raw_end: Optional[str], *, default_duration: timedelta
+) -> Tuple[Dict[str, str], Dict[str, str], timedelta]:
+    """Google start/end objects from user strings (bare date = all-day)."""
+    now = datetime.now(tz=_local_tz())
+    if len(raw_start) == 10:  # all-day
+        first = parse_time(raw_start, default=now).date()
+        if raw_end:
+            last = parse_time(raw_end, default=now).date()
+        else:
+            last = first + max(default_duration - timedelta(days=1), timedelta(0))
+        if last < first:
+            raise ToolError("end must not be before start")
+        return (
+            {"date": first.isoformat()},
+            {"date": (last + timedelta(days=1)).isoformat()},  # exclusive
+            last - first,
+        )
+    start = parse_time(raw_start, default=now)
+    end = parse_time(raw_end, default=start + default_duration)
+    if end <= start:
+        raise ToolError("end must be after start")
+    return (
+        {"dateTime": start.isoformat(), "timeZone": _TZ_NAME},
+        {"dateTime": end.isoformat(), "timeZone": _TZ_NAME},
+        end - start,
+    )
+
+
+def _check_span(span: timedelta) -> None:
+    if span > timedelta(days=14):
+        raise ToolError("events longer than 14 days are not allowed")
 
 
 def build_event(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -443,31 +566,11 @@ def build_event(args: Dict[str, Any]) -> Dict[str, Any]:
     raw_start = str(args.get("start") or "").strip()
     if not raw_start:
         raise ToolError("start is required")
-    tz_name = "Asia/Seoul"
-    body: Dict[str, Any] = {"summary": title[:200]}
-    if len(raw_start) == 10:  # all-day
-        first = parse_time(raw_start, default=datetime.now(tz=_local_tz())).date()
-        raw_end = str(args.get("end") or "").strip()
-        last = (
-            parse_time(raw_end, default=datetime.now(tz=_local_tz())).date()
-            if raw_end
-            else first
-        )
-        if last < first:
-            raise ToolError("end must not be before start")
-        body["start"] = {"date": first.isoformat()}
-        body["end"] = {"date": (last + timedelta(days=1)).isoformat()}  # exclusive
-        span = last - first
-    else:
-        start = parse_time(raw_start, default=datetime.now(tz=_local_tz()))
-        end = parse_time(args.get("end"), default=start + timedelta(hours=1))
-        if end <= start:
-            raise ToolError("end must be after start")
-        body["start"] = {"dateTime": start.isoformat(), "timeZone": tz_name}
-        body["end"] = {"dateTime": end.isoformat(), "timeZone": tz_name}
-        span = end - start
-    if span > timedelta(days=14):
-        raise ToolError("events longer than 14 days are not allowed")
+    raw_end = str(args.get("end") or "").strip() or None
+    default = timedelta(days=1) if len(raw_start) == 10 else timedelta(hours=1)
+    start, end, span = _time_fields(raw_start, raw_end, default_duration=default)
+    _check_span(span)
+    body: Dict[str, Any] = {"summary": title[:200], "start": start, "end": end}
     for key in ("location", "description"):
         value = str(args.get(key) or "").strip()
         if value:
@@ -475,45 +578,139 @@ def build_event(args: Dict[str, Any]) -> Dict[str, Any]:
     return body
 
 
+def _event_path(event_id: str) -> str:
+    return f"/calendars/primary/events/{quote(event_id, safe='')}"
+
+
+def _fetch_editable(event_id: str) -> Dict[str, Any]:
+    event_id = event_id.strip()
+    if not event_id:
+        raise ToolError("event_id is required (from list_events/search_events)")
+    event = _call(_event_path(event_id))
+    if event.get("status") == "cancelled":
+        raise ToolError("Event not found (it may have been deleted).")
+    return event
+
+
+def _duration(event: Dict[str, Any]) -> timedelta:
+    s, e = event.get("start", {}), event.get("end", {})
+    if "date" in s:
+        return date.fromisoformat(e["date"]) - date.fromisoformat(s["date"])
+    return datetime.fromisoformat(e["dateTime"]) - datetime.fromisoformat(s["dateTime"])
+
+
 def tool_draft_event(args: Dict[str, Any]) -> Dict[str, Any]:
     event = build_event(args)
-    drafts = _load_drafts()
-    draft_id = secrets.token_hex(4)
-    drafts[draft_id] = {"created": time.time(), "run": RUN_ID, "event": event}
-    _save_drafts(drafts)
+    draft_id = _store_draft({"action": "create", "body": event})
     return {
         "draft_id": draft_id,
+        "action": "ADD",
         "status": "DRAFT ONLY - nothing was added. Ask the user to confirm.",
-        "title": event["summary"],
-        "when": _when_text(event),
-        **{k: event[k] for k in ("location", "description") if k in event},
+        **_summary(event),
         "expires_in_minutes": DRAFT_TTL_S // 60,
     }
 
 
-def tool_confirm_event(args: Dict[str, Any]) -> Dict[str, Any]:
+def tool_draft_update(args: Dict[str, Any]) -> Dict[str, Any]:
+    current = _fetch_editable(str(args.get("event_id") or ""))
+    patch: Dict[str, Any] = {}
+    if "title" in args and str(args["title"]).strip():
+        patch["summary"] = str(args["title"]).strip()[:200]
+    raw_start = str(args.get("start") or "").strip()
+    raw_end = str(args.get("end") or "").strip() or None
+    if raw_start or raw_end:
+        if not raw_start:  # only the end moves
+            cur = current["start"]
+            raw_start = cur.get("date") or cur.get("dateTime")
+        start, end, span = _time_fields(
+            raw_start, raw_end, default_duration=_duration(current)
+        )
+        _check_span(span)
+        patch["start"], patch["end"] = start, end
+    for key in ("location", "description"):
+        if key in args:
+            patch[key] = str(args[key] or "").strip()[:1000]
+    if not patch:
+        raise ToolError(
+            "Nothing to change: pass title, start, end, location or description"
+        )
+    after = {**current, **patch}
+    draft_id = _store_draft(
+        {
+            "action": "update",
+            "event_id": current["id"],
+            "etag": current.get("etag"),
+            "patch": patch,
+            "before": _summary(current),
+            "after": _summary(after),
+        }
+    )
+    return {
+        "draft_id": draft_id,
+        "action": "UPDATE",
+        "status": "DRAFT ONLY - nothing was changed. Ask the user to confirm.",
+        "before": _summary(current),
+        "after": _summary(after),
+        "recurring_occurrence_only": bool(current.get("recurringEventId")),
+        "expires_in_minutes": DRAFT_TTL_S // 60,
+    }
+
+
+def tool_draft_delete(args: Dict[str, Any]) -> Dict[str, Any]:
+    current = _fetch_editable(str(args.get("event_id") or ""))
+    draft_id = _store_draft(
+        {
+            "action": "delete",
+            "event_id": current["id"],
+            "etag": current.get("etag"),
+            "before": _summary(current),
+        }
+    )
+    return {
+        "draft_id": draft_id,
+        "action": "DELETE",
+        "status": "DRAFT ONLY - nothing was deleted. Ask the user to confirm.",
+        **_summary(current),
+        "recurring_occurrence_only": bool(current.get("recurringEventId")),
+        "expires_in_minutes": DRAFT_TTL_S // 60,
+    }
+
+
+def tool_confirm_change(args: Dict[str, Any]) -> Dict[str, Any]:
     draft_id = str(args.get("draft_id") or "").strip()
     drafts = _load_drafts()
     draft = drafts.get(draft_id)
     if draft is None:
         raise ToolError(
-            "Unknown or expired draft. Create a new draft_event and ask the user again."
+            "Unknown or expired draft. Make a new draft and ask the user again."
         )
     if draft.get("run") == RUN_ID:
         raise ToolError(
             "Not confirmed yet: show the draft to the user and wait for their "
             "explicit confirmation in their next message."
         )
-    created = _call("/calendars/primary/events", body=draft["event"])
+    action = draft.get("action", "create")
+    if action == "create":
+        created = _call("/calendars/primary/events", method="POST", body=draft["body"])
+        result = {"status": "ADDED", **_summary({**draft["body"], **(created or {})})}
+        result["event_id"] = created.get("id")
+    elif action == "update":
+        updated = _call(
+            _event_path(draft["event_id"]),
+            method="PATCH",
+            body=draft["patch"],
+            etag=draft.get("etag"),
+        )
+        result = {"status": "UPDATED", "before": draft["before"], **_summary(updated)}
+    elif action == "delete":
+        _call(_event_path(draft["event_id"]), method="DELETE", etag=draft.get("etag"))
+        result = {"status": "DELETED", **draft["before"]}
+    else:
+        raise ToolError(f"Unknown draft action: {action}")
+    drafts = _load_drafts()
     drafts.pop(draft_id, None)
     _save_drafts(drafts)
-    return {
-        "status": "ADDED",
-        "title": created.get("summary"),
-        "when": _when_text(draft["event"]),
-        "event_id": created.get("id"),
-        "link": created.get("htmlLink"),
-    }
+    return result
 
 
 HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
@@ -523,7 +720,9 @@ HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
 }
 WRITE_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "draft_event": tool_draft_event,
-    "confirm_event": tool_confirm_event,
+    "draft_update": tool_draft_update,
+    "draft_delete": tool_draft_delete,
+    "confirm_change": tool_confirm_change,
 }
 
 

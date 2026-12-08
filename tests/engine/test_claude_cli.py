@@ -554,9 +554,11 @@ def test_calendar_write_adds_two_step_tools(fake, tmp_path, monkeypatch):
     asyncio.run(_collect(engine, _msgs(("user", "내일 3시 치과 추가")), "c"))
     args = calls()[0]["args"]
     allowed = args[args.index("--allowedTools") + 1].split(",")
-    assert allowed[-2:] == [
+    assert allowed[-4:] == [
         "mcp__jarvis_calendar__draft_event",
-        "mcp__jarvis_calendar__confirm_event",
+        "mcp__jarvis_calendar__draft_update",
+        "mcp__jarvis_calendar__draft_delete",
+        "mcp__jarvis_calendar__confirm_change",
     ]
     config = json.loads(open(args[args.index("--mcp-config") + 1]).read())
     assert (

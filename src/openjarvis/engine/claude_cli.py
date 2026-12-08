@@ -92,7 +92,8 @@ class ClaudeCliSettings:
     tools: Tuple[str, ...] = ("WebSearch", "WebFetch")
     # Read-only Google Calendar MCP server (openjarvis.mcp.calendar_stdio).
     calendar: bool = False
-    # Also offer draft_event/confirm_event (two-step add, server-enforced).
+    # Also offer draft_event/draft_update/draft_delete + confirm_change
+    # (two-step, server-enforced).
     calendar_write: bool = False
     persona_file: Optional[Path] = None
     work_dir: Path = field(default_factory=lambda: _config_dir() / "claude_cli")
@@ -159,7 +160,7 @@ def child_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
 
 CALENDAR_SERVER = "jarvis_calendar"
 CALENDAR_TOOLS = ("list_calendars", "list_events", "search_events")
-CALENDAR_WRITE_TOOLS = ("draft_event", "confirm_event")
+CALENDAR_WRITE_TOOLS = ("draft_event", "draft_update", "draft_delete", "confirm_change")
 
 
 def mcp_config_path(settings: ClaudeCliSettings) -> Path:
