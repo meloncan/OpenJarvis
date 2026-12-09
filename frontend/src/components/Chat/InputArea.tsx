@@ -186,7 +186,8 @@ export function InputArea() {
   }, [resetStream]);
 
   // [custom] `override` lets hands-free voice mode send a transcript directly.
-  const sendMessage = useCallback(async (override?: string) => {
+  // [custom] spoken: asked via Hey Jarvis, so the server requests a short, speakable answer.
+  const sendMessage = useCallback(async (override?: string, spoken = false) => {
     const content = (override ?? input).trim();
     if (!content || streamState.isStreaming) return;
     if (!selectedModel) {
@@ -400,6 +401,7 @@ export function InputArea() {
           max_tokens: maxTokens,
           ...(isLocalModel ? { think: thinkActive } : {}),
           ...(convId ? { conversation_id: convId } : {}),
+          ...(spoken ? { spoken: true } : {}),
         },
         controller.signal,
       )) {
@@ -577,7 +579,7 @@ export function InputArea() {
   const handsFree = useWakeWord({
     busy: streamState.isStreaming || ttsState !== 'idle',
     threshold: wakeWordThreshold,
-    onCommand: (text) => void sendMessage(text),
+    onCommand: (text) => void sendMessage(text, true),
   });
   const handsFreeOn = handsFree.state !== 'off';
   useEffect(() => {

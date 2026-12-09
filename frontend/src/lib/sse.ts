@@ -12,6 +12,8 @@ export interface ChatRequest {
   think?: boolean;
   /** [custom] Lets the claude_cli engine resume one CLI session per chat. */
   conversation_id?: string;
+  /** [custom] Asked by voice (hands-free): the claude_cli engine answers briefly. */
+  spoken?: boolean;
 }
 
 export async function* streamChat(

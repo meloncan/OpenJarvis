@@ -586,3 +586,17 @@ def test_mac_control_server_is_wired(fake):
     assert [a for a in allowed if a.startswith("mcp__")] == [
         f"mcp__jarvis_mac__{t}" for t in cc.MAC_TOOLS
     ]
+
+
+def test_route_spoken_question_asks_cli_for_short_answer(client):
+    """[custom] Hands-free questions are read aloud (ElevenLabs bills per char)."""
+    tc, calls = client
+    body = {
+        "model": "claudecli:sonnet",
+        "messages": [{"role": "user", "content": "날씨"}],
+    }
+    tc.post("/v1/chat/completions", json={**body, "spoken": True})
+    tc.post("/v1/chat/completions", json=body)
+    spoken, typed = calls()[0]["stdin"], calls()[1]["stdin"]
+    assert spoken.startswith("날씨") and "음성 질문" in spoken and "2~3문장" in spoken
+    assert typed == "날씨"

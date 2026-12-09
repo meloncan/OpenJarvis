@@ -33,6 +33,9 @@ class ChatCompletionRequest(BaseModel):
     think: Optional[bool] = None
     # [custom] Lets the claude_cli engine resume the same CLI session per chat.
     conversation_id: Optional[str] = None
+    # [custom] True when the question was spoken (Hey Jarvis hands-free); the
+    # claude_cli engine then asks for a short, speakable answer (TTS credits).
+    spoken: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------

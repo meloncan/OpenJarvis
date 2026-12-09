@@ -522,6 +522,24 @@ def _claude_cli_engine_for(engine: Any, model: str) -> Any:
     return None
 
 
+# [custom] Appended (for the CLI only) to a question asked by voice: the answer
+# is read aloud by ElevenLabs, which bills per character.
+_SPOKEN_HINT = (
+    "\n\n[음성 질문: 이 답은 소리로 읽어 줍니다. "
+    "마크다운, 목록, 링크, 이모지, 출처 표기 없이 "
+    "핵심만 2~3문장(150자 안쪽)으로 말해 주세요. "
+    "더 자세한 내용은 사용자가 원할 때 답하세요.]"
+)
+
+
+def _mark_spoken(messages: list) -> None:
+    """[custom] Add ``_SPOKEN_HINT`` to the latest user message in place."""
+    for msg in reversed(messages):
+        if msg.role == Role.USER and msg.content:
+            msg.content = f"{msg.content}{_SPOKEN_HINT}"
+            return
+
+
 async def _handle_claude_cli(cli_engine, model: str, req, request: Request):
     """[custom] Serve a ``claudecli:*`` model through the Claude Code CLI."""
     import time
@@ -529,6 +547,8 @@ async def _handle_claude_cli(cli_engine, model: str, req, request: Request):
     from openjarvis.engine.claude_cli import ClaudeCliError
 
     messages = _to_messages(req.messages)
+    if req.spoken:
+        _mark_spoken(messages)
     conversation_id = req.conversation_id
     query_text = ""
     for _m in reversed(req.messages):
