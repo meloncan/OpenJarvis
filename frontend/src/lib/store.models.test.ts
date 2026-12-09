@@ -92,3 +92,32 @@ describe('setModels', () => {
     expect(preferredChatModel(['qwen3.5:9b'], '')).toBeUndefined();
   });
 });
+
+// [custom] Hey Jarvis threshold default 0.4 with a one-time move off the old 0.5.
+describe('wake word threshold', () => {
+  const ls = () => (globalThis as unknown as { localStorage: MemoryStorage }).localStorage;
+
+  it('defaults to 0.4', async () => {
+    const { useAppStore } = await import('./store');
+    expect(useAppStore.getState().settings.wakeWordThreshold).toBe(0.4);
+  });
+
+  it('moves a saved old default 0.5 to 0.4 once', async () => {
+    ls().setItem('openjarvis-settings', JSON.stringify({ wakeWordThreshold: 0.5 }));
+    const { useAppStore } = await import('./store');
+    expect(useAppStore.getState().settings.wakeWordThreshold).toBe(0.4);
+  });
+
+  it('keeps 0.5 when chosen after the move, and other values always', async () => {
+    ls().setItem('openjarvis-wake-threshold-0.4', '1');
+    ls().setItem('openjarvis-settings', JSON.stringify({ wakeWordThreshold: 0.5 }));
+    let { useAppStore } = await import('./store');
+    expect(useAppStore.getState().settings.wakeWordThreshold).toBe(0.5);
+
+    vi.resetModules();
+    (globalThis as unknown as { localStorage: MemoryStorage }).localStorage = new MemoryStorage();
+    ls().setItem('openjarvis-settings', JSON.stringify({ wakeWordThreshold: 0.6 }));
+    ({ useAppStore } = await import('./store'));
+    expect(useAppStore.getState().settings.wakeWordThreshold).toBe(0.6);
+  });
+});

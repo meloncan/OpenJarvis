@@ -59,7 +59,7 @@ spoken. Frontend-only; the backend is unchanged.
 | `frontend/src/hooks/useWakeWord.ts` | mic → AudioWorklet → detect → beep → record until 1.2 s of silence → `/v1/speech/transcribe` (WAV) → `onCommand`; paused while a reply streams or TTS is speaking |
 | `frontend/public/wakeword/` | 3 ONNX models (3.7 MB, **CC BY-NC-SA 4.0**, see README) + `capture-worklet.js` |
 | `frontend/src/components/Chat/InputArea.tsx` | "Hands-free" pill (shown when Speech-to-Text is enabled and an STT backend is up) + status line with the live wake score; `sendMessage(override?)` |
-| `frontend/src/lib/store.ts`, `pages/SettingsPage.tsx` | `settings.wakeWordThreshold` (default 0.5) + "Hey Jarvis threshold" slider |
+| `frontend/src/lib/store.ts`, `pages/SettingsPage.tsx` | `settings.wakeWordThreshold` (default 0.4 since 2026-12-09; 0.5 missed real wakes; a saved 0.5 is moved to 0.4 once) + "Hey Jarvis threshold" slider |
 | `frontend/src/components/Chat/HandsFreeOverlay.tsx` | full-screen wave overlay while recording/transcribing (live mic level via `AnalyserNode`; tap to cancel) |
 | `settings.speechLanguage` (default `ko`) | sent as `language` to `/v1/speech/transcribe` from hands-free **and** the mic button (`hooks/useSpeech.ts`). The server route ignores `[speech].language` from config (only the CLI reads it), and Whisper auto-detect turned short Korean into Chinese characters |
 | `frontend/package.json` | `onnxruntime-web` 1.31.1 (exact); `allowScripts.protobufjs = false` (its postinstall is a version check, not needed) |

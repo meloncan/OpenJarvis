@@ -133,6 +133,10 @@ export function preferredChatModel(
   return chatModelIds.includes(wanted) ? wanted : undefined;
 }
 
+/** [custom] Hey Jarvis wake score default (0.5 missed too many real wakes, 2026-12-09). */
+export const DEFAULT_WAKE_THRESHOLD = 0.4;
+const WAKE_MIGRATION_KEY = 'openjarvis-wake-threshold-0.4';
+
 function loadSettings(): Settings {
   const defaults: Settings = {
     theme: 'system',
@@ -146,14 +150,20 @@ function loadSettings(): Settings {
     speechEnabled: false,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
-    wakeWordThreshold: 0.5,
+    wakeWordThreshold: DEFAULT_WAKE_THRESHOLD,
     speechLanguage: 'ko',
     timeZone: '',
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
-    return { ...defaults, ...JSON.parse(raw) };
+    const loaded: Settings = { ...defaults, ...JSON.parse(raw) };
+    // [custom] One-time move off the old 0.5 default; a value chosen later is kept.
+    if (!localStorage.getItem(WAKE_MIGRATION_KEY)) {
+      if (loaded.wakeWordThreshold === 0.5) loaded.wakeWordThreshold = DEFAULT_WAKE_THRESHOLD;
+      localStorage.setItem(WAKE_MIGRATION_KEY, '1');
+    }
+    return loaded;
   } catch {
     return defaults;
   }
