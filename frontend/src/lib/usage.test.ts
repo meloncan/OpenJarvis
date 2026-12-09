@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAgo, formatReset, googleBannerText, windowLabel } from './usage';
+import { formatAgo, formatReset, googleBannerText, usageLevel, windowElapsed, windowLabel } from './usage';
 
 describe('UsagePanel helpers', () => {
   it('labels known windows in Korean', () => {
@@ -37,5 +37,20 @@ describe('googleBannerText', () => {
     const exp = new Date(2026, 11, 15, 15, 41).getTime() / 1000;
     expect(googleBannerText({ ...base, state: 'expiring', expires_at: exp }, now)).toContain('오늘 15:41');
     expect(googleBannerText({ ...base, state: 'expired' })).toContain('만료됐어요');
+  });
+});
+
+describe('usageLevel / windowElapsed', () => {
+  it('labels levels', () => {
+    expect(usageLevel(0.15).tone).toBe('ok');
+    expect(usageLevel(0.7)).toEqual({ label: '주의', tone: 'warning' });
+    expect(usageLevel(0.95).label).toBe('한도 임박');
+  });
+  it('computes elapsed share of a window', () => {
+    const now = 1_000_000_000_000;
+    expect(windowElapsed('five_hour', now / 1000 + 2.5 * 3600, now)).toBeCloseTo(0.5);
+    expect(windowElapsed('seven_day', now / 1000 + 7 * 86400, now)).toBe(0);
+    expect(windowElapsed('unknown', now / 1000, now)).toBeNull();
+    expect(windowElapsed('five_hour', null, now)).toBeNull();
   });
 });

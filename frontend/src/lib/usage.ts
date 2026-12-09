@@ -47,3 +47,27 @@ export function googleBannerText(g: GoogleStatus | undefined, now: Date = new Da
   }
   return null;
 }
+
+export type UsageLevel = { label: string; tone: 'ok' | 'warning' | 'critical' };
+
+/** Status for a used fraction: color is never alone, the label goes with it. */
+export function usageLevel(fraction: number): UsageLevel {
+  if (fraction >= 0.9) return { label: '한도 임박', tone: 'critical' };
+  if (fraction >= 0.7) return { label: '주의', tone: 'warning' };
+  return { label: '여유', tone: 'ok' };
+}
+
+const WINDOW_SECONDS: Record<string, number> = {
+  five_hour: 5 * 3600,
+  seven_day: 7 * 24 * 3600,
+  seven_day_opus: 7 * 24 * 3600,
+  seven_day_sonnet: 7 * 24 * 3600,
+};
+
+/** Share of the window's time already gone (0–1), or null if unknown. */
+export function windowElapsed(name: string, resetsAt: number | null | undefined, nowMs: number = Date.now()): number | null {
+  const length = WINDOW_SECONDS[name];
+  if (!length || !resetsAt) return null;
+  const left = resetsAt - nowMs / 1000;
+  return Math.min(1, Math.max(0, 1 - left / length));
+}

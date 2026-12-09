@@ -203,7 +203,7 @@ The chat's right-hand panel now shows usage. `ChatPage.tsx` renders `Chat/UsageP
 |---|---|
 | `engine/claude_cli.py` | `save_rate_limits()` stores each CLI `rate_limit_event.rate_limit_info` in `~/.openjarvis/claude_cli/usage.json` (0600), and `load_rate_limits()` reads it back. Windows are under `unifiedWindows` (`five_hour`, `seven_day`, each with `utilization` 0–1 and `resetsAt`), so it refreshes on every reply at no extra cost |
 | `server/usage_router.py` (new), `server/app.py` | `GET /v1/usage` returns `claude` (the windows above) plus `elevenlabs` (`/v1/user/subscription`, cached 60 s, which needs the key's **User: Read** permission). The key is never echoed |
-| `frontend/src/components/Chat/UsagePanel.tsx`, `lib/usage.ts` | Bars per window with reset times, ElevenLabs remaining credits with characters left at the flash rate, and refresh every 30 s and after each reply |
+| `frontend/src/components/Chat/UsagePanel.tsx`, `lib/usage.ts` | Meters: a 10px bar, a big % figure and a status label (여유 / 주의 ≥70% / 한도 임박 ≥90%, so not color alone). Claude windows get a tick for the share of the window already elapsed. ElevenLabs shows used and remaining tiles. Refreshes every 30 s and after each reply. Checked in headless Chrome, light and dark |
 
 Tests: `tests/server/test_usage_router.py` and `frontend/src/lib/usage.test.ts`.
 
