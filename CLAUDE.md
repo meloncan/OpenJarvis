@@ -172,7 +172,7 @@ Why not the claude.ai Google Calendar connector: headless `claude -p` loads clau
 qwen removed (2026-12-08): `ollama rm` of both models. `[intelligence] default_model = "claudecli:haiku"` (Haiku as default since 2026-12-08; Sonnet and Opus stay selectable). Gmail was dropped from `auto-sync.toml`.
 
 Short spoken answers (2026-12-09): hands-free (Hey Jarvis) questions are sent with `spoken: true` (`InputArea.tsx` `sendMessage(text, true)`, `sse.ts`, `models.py`).
-- `routes.py` `_mark_spoken()` appends `_SPOKEN_HINT` to the latest user message, for the CLI only: no markdown, lists, links or sources; 2–3 sentences, under 150 characters.
+- `routes.py` `_mark_spoken()` appends `_SPOKEN_HINT` to the latest user message, for the CLI only: no markdown, lists, links or sources; 2–3 sentences, under 150 characters, unless that message itself asks for detail ("자세히", "길게"; live: 85 → 457 characters).
 - The chat, traces and memory keep the original text. Typed questions are unchanged.
 - Why: ElevenLabs bills per character. Live: weather 316 → 98 characters, schedule 77.
 - Test: `test_route_spoken_question_asks_cli_for_short_answer`.
