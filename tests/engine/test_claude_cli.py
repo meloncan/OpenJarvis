@@ -163,9 +163,9 @@ def test_single_turn_streams_and_stores_session(fake):
 def test_follow_up_resumes_with_only_the_new_message(fake):
     settings, calls = fake
     engine = cc.ClaudeCliEngine(settings)
-    _, first = asyncio.run(_collect(engine, _msgs(("user", "내 이름은 상환")), "c"))
+    _, first = asyncio.run(_collect(engine, _msgs(("user", "내 이름은 홍길동")), "c"))
     history = _msgs(
-        ("user", "내 이름은 상환"), ("assistant", "안녕하세요"), ("user", "내 이름은?")
+        ("user", "내 이름은 홍길동"), ("assistant", "안녕하세요"), ("user", "내 이름은?")
     )
     _, second = asyncio.run(_collect(engine, history, "c"))
     resumed = calls()[1]
@@ -600,3 +600,29 @@ def test_route_spoken_question_asks_cli_for_short_answer(client):
     spoken, typed = calls()[0]["stdin"], calls()[1]["stdin"]
     assert spoken.startswith("날씨") and "음성 질문" in spoken and "2~3문장" in spoken
     assert typed == "날씨"
+
+
+def test_brain_mcp_and_core_profile(tmp_path):
+    """[custom] Life Brain: own MCP server, 4 tools, Wiki/me.md in the prompt."""
+    vault = tmp_path / "Life_Brain"
+    (vault / "Wiki").mkdir(parents=True)
+    (vault / "Wiki" / "me.md").write_text("# me\n## 요약\n- 커피는 디카페인\n")
+    settings = cc.ClaudeCliSettings(
+        enabled=True, brain=True, brain_dir=vault, work_dir=tmp_path / "w"
+    )
+    settings.work_dir.mkdir()
+    settings.persona_path.write_text("너는 자비스다.")
+    config = json.loads(cc.write_mcp_config(settings).read_text())
+    server = config["mcpServers"]["jarvis_brain"]
+    assert server["args"] == ["-m", "openjarvis.mcp.brain_stdio"]
+    assert server["env"]["JARVIS_BRAIN_DIR"] == str(vault)
+    assert [t for t in cc.allowed_tools(settings) if "brain" in t] == [
+        f"mcp__jarvis_brain__{t}" for t in cc.BRAIN_TOOLS
+    ]
+    prompt = cc.system_prompt_path(settings)
+    text = prompt.read_text()
+    assert text.startswith("너는 자비스다.") and "커피는 디카페인" in text
+    args = cc.build_args("/abs/claude", settings, "haiku", system_prompt=prompt)
+    assert args[args.index("--append-system-prompt-file") + 1] == str(prompt)
+    settings.brain = False
+    assert cc.system_prompt_path(settings) == settings.persona_path

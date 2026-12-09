@@ -121,3 +121,23 @@ describe('wake word threshold', () => {
     expect(useAppStore.getState().settings.wakeWordThreshold).toBe(0.6);
   });
 });
+
+// [custom] Mac mini speaker is the default reply sound.
+describe('voice output device', () => {
+  const ls = () => (globalThis as unknown as { localStorage: MemoryStorage }).localStorage;
+  it('defaults to the Mac mini, and moves a saved old default once', async () => {
+    let { useAppStore } = await import('./store');
+    expect(useAppStore.getState().settings.voiceOutputDevice).toBe('macmini');
+    vi.resetModules();
+    (globalThis as unknown as { localStorage: MemoryStorage }).localStorage = new MemoryStorage();
+    ls().setItem('openjarvis-settings', JSON.stringify({ voiceOutputDevice: 'device' }));
+    ({ useAppStore } = await import('./store'));
+    expect(useAppStore.getState().settings.voiceOutputDevice).toBe('macmini');
+  });
+  it('keeps "This device" when chosen after the switch', async () => {
+    ls().setItem('openjarvis-voice-macmini-default', '1');
+    ls().setItem('openjarvis-settings', JSON.stringify({ voiceOutputDevice: 'device' }));
+    const { useAppStore } = await import('./store');
+    expect(useAppStore.getState().settings.voiceOutputDevice).toBe('device');
+  });
+});

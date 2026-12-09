@@ -97,6 +97,10 @@ class ClaudeCliSettings:
     calendar_write: bool = False
     # Mac mini control MCP server (openjarvis.mcp.mac_stdio): volume, YouTube.
     mac_control: bool = False
+    # Life Brain long-term memory (openjarvis.mcp.brain_stdio): read the
+    # Obsidian wiki, add memos to Raw/inbox. Wiki/me.md joins the prompt.
+    brain: bool = False
+    brain_dir: Path = field(default_factory=lambda: Path.home() / "Life_Brain")
     persona_file: Optional[Path] = None
     work_dir: Path = field(default_factory=lambda: _config_dir() / "claude_cli")
 
@@ -132,6 +136,9 @@ def load_settings() -> ClaudeCliSettings:
         data.get("calendar_write", False)
     )
     settings.mac_control = bool(data.get("mac_control", False))
+    settings.brain = bool(data.get("brain", False))
+    if data.get("brain_dir"):
+        settings.brain_dir = Path(str(data["brain_dir"])).expanduser()
     if data.get("persona_file"):
         settings.persona_file = Path(str(data["persona_file"])).expanduser()
     return settings
@@ -181,8 +188,12 @@ MAC_TOOLS = (
 )
 
 
+BRAIN_SERVER = "jarvis_brain"
+BRAIN_TOOLS = ("brain_search", "brain_read", "brain_index", "brain_remember")
+
+
 def _uses_mcp(settings: ClaudeCliSettings) -> bool:
-    return settings.calendar or settings.mac_control
+    return settings.calendar or settings.mac_control or settings.brain
 
 
 def write_mcp_config(settings: ClaudeCliSettings) -> Optional[Path]:
@@ -211,6 +222,13 @@ def write_mcp_config(settings: ClaudeCliSettings) -> Optional[Path]:
             "args": ["-m", "openjarvis.mcp.mac_stdio"],
             "env": dict(base_env),
         }
+    if settings.brain:
+        servers[BRAIN_SERVER] = {
+            "type": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "openjarvis.mcp.brain_stdio"],
+            "env": {**base_env, "JARVIS_BRAIN_DIR": str(settings.brain_dir)},
+        }
     config = {"mcpServers": servers}
     path = mcp_config_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -226,7 +244,32 @@ def allowed_tools(settings: ClaudeCliSettings) -> List[str]:
         names += [f"mcp__{CALENDAR_SERVER}__{t}" for t in CALENDAR_WRITE_TOOLS]
     if settings.mac_control:
         names += [f"mcp__{MAC_SERVER}__{t}" for t in MAC_TOOLS]
+    if settings.brain:
+        names += [f"mcp__{BRAIN_SERVER}__{t}" for t in BRAIN_TOOLS]
     return names
+
+
+def system_prompt_path(settings: ClaudeCliSettings) -> Path:
+    """The persona, plus the Life Brain core profile (Wiki/me.md) when enabled.
+
+    The CLI pins the system prompt at a session's first request, so the core
+    profile costs one cached block per conversation, not per message.
+    """
+    if not settings.brain:
+        return settings.persona_path
+    from openjarvis.mcp.brain_stdio import core_profile
+
+    core = core_profile(settings.brain_dir.expanduser().resolve())
+    if not core:
+        return settings.persona_path
+    combined = settings.work_dir / "system_prompt.md"
+    persona = settings.persona_path.read_text(encoding="utf-8")
+    combined.write_text(
+        f"{persona.rstrip()}\n\n## 사용자 핵심 정보 (Life Brain: Wiki/me.md)"
+        f"\n\n{core}\n",
+        encoding="utf-8",
+    )
+    return combined
 
 
 def build_args(
@@ -236,6 +279,7 @@ def build_args(
     *,
     resume: Optional[str] = None,
     persist: bool = True,
+    system_prompt: Optional[Path] = None,
 ) -> List[str]:
     tools = ",".join(settings.tools)
     args = [
@@ -248,7 +292,7 @@ def build_args(
         "--model",
         model,
         "--append-system-prompt-file",
-        str(settings.persona_path),
+        str(system_prompt or settings.persona_path),
         # Isolation: no user/project settings (hooks, plugins) and only our own
         # MCP servers. Not --bare: that mode ignores the subscription login.
         "--setting-sources",
@@ -537,13 +581,21 @@ async def _run_cli_owned(
     if not settings.persona_path.exists():
         settings.persona_path.write_text(_DEFAULT_PERSONA, encoding="utf-8")
     write_mcp_config(settings)
+    system_prompt = system_prompt_path(settings)
 
     await _acquire_run_slot(settings.queue_wait_s)
     proc: Optional[asyncio.subprocess.Process] = None
     stderr_task: Optional[asyncio.Task] = None
     try:
         proc = await asyncio.create_subprocess_exec(
-            *build_args(executable, settings, model, resume=resume, persist=persist),
+            *build_args(
+                executable,
+                settings,
+                model,
+                resume=resume,
+                persist=persist,
+                system_prompt=system_prompt,
+            ),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

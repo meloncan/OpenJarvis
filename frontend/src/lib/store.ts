@@ -140,6 +140,8 @@ export function preferredChatModel(
 /** [custom] Hey Jarvis wake score default (0.5 missed too many real wakes, 2026-12-09). */
 export const DEFAULT_WAKE_THRESHOLD = 0.4;
 const WAKE_MIGRATION_KEY = 'openjarvis-wake-threshold-0.4';
+/** [custom] Mac mini speaker became the default reply sound (2026-12-09). */
+const MACMINI_MIGRATION_KEY = 'openjarvis-voice-macmini-default';
 
 function loadSettings(): Settings {
   const defaults: Settings = {
@@ -155,7 +157,7 @@ function loadSettings(): Settings {
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     wakeWordThreshold: DEFAULT_WAKE_THRESHOLD,
-    voiceOutputDevice: 'device',
+    voiceOutputDevice: 'macmini',
     handsFreeFollowUp: true,
     speechLanguage: 'ko',
     timeZone: '',
@@ -168,6 +170,11 @@ function loadSettings(): Settings {
     if (!localStorage.getItem(WAKE_MIGRATION_KEY)) {
       if (loaded.wakeWordThreshold === 0.5) loaded.wakeWordThreshold = DEFAULT_WAKE_THRESHOLD;
       localStorage.setItem(WAKE_MIGRATION_KEY, '1');
+    }
+    // [custom] One-time switch of a saved 'device' (the old default) to the Mac mini.
+    if (!localStorage.getItem(MACMINI_MIGRATION_KEY)) {
+      if (loaded.voiceOutputDevice === 'device') loaded.voiceOutputDevice = 'macmini';
+      localStorage.setItem(MACMINI_MIGRATION_KEY, '1');
     }
     return loaded;
   } catch {

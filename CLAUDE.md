@@ -231,6 +231,36 @@ Verified:
 
 Tests: `tests/server/test_speech_local.py` and `frontend/src/lib/tts.test.ts` ("Mac mini output").
 
+### Life Brain long-term memory (2026-12-09)
+
+The vault is `~/Life_Brain` on the Mac mini (home folder, so no macOS privacy prompt). It is an Obsidian vault with its own `CLAUDE.md` (Korean, 10 rules) for Claude Code sessions run inside it.
+- `Raw/` holds untouched sources. `Raw/inbox/` gets new memos.
+- `Wiki/` holds compiled topic pages, with `index.md` (one line per page) and `me.md` (core profile, ≤20 lines).
+- `Output/` holds generated results.
+
+Jarvis uses it through `src/openjarvis/mcp/brain_stdio.py` (new MCP server `jarvis_brain`), enabled with `claude-cli.toml` `brain = true` and `brain_dir`.
+- `brain_search`: at most 5 hits, each a summary plus 2 lines, Wiki only unless `include_raw`.
+- `brain_read`: one page, capped at 4000 characters. Hidden folders and paths outside the vault are refused.
+- `brain_index`: the wiki's table of contents.
+- `brain_remember`: a new file in `Raw/inbox/`. It never overwrites, never edits the Wiki, and refuses ID, card and password patterns.
+
+Token budget:
+- Nothing is loaded up front. The persona allows `brain_search` only for personal questions and `brain_read` only when the summary is not enough.
+- `Wiki/me.md` is appended to the system prompt once per conversation (`engine/claude_cli.py` `system_prompt_path()` writes `claude_cli/system_prompt.md`), and is skipped while it is still the empty template.
+
+Compiling inbox memos into wiki pages is done by a Claude Code session in the vault, following the vault's CLAUDE.md. Jarvis does not do it.
+
+Live check (Haiku, test copy of the vault):
+- "1+1" made no tool call.
+- A hobby question made one `brain_search` and no read, and cited the page.
+- "기억해줘 …" saved an inbox memo with an absolute date.
+- A card number was refused with no tool call.
+- A where-do-I-live question was answered from `me.md` with no tool call.
+
+Tests: `tests/mcp/test_brain_stdio.py`, `test_brain_mcp_and_core_profile`.
+
+Also on this date the web app's default reply sound became the Mac mini (`voiceOutputDevice: 'macmini'`). A saved old default `'device'` is switched once.
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.
