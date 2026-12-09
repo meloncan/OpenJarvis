@@ -893,6 +893,41 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+            {/* [custom] spoken replies on this device or the Mac mini speaker */}
+            <SettingRow label="Reply sound" description="Where spoken replies play. Mac mini: its speaker, YouTube is turned down while Jarvis talks">
+              <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid var(--color-border)' }}>
+                {([['device', 'This device'], ['macmini', 'Mac mini']] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    onClick={() => { updateSettings({ voiceOutputDevice: value }); showSaved(); }}
+                    className="px-3 py-1 text-xs cursor-pointer"
+                    style={{
+                      background: settings.voiceOutputDevice === value ? 'var(--color-accent)' : 'transparent',
+                      color: settings.voiceOutputDevice === value ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
+                      border: 'none',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </SettingRow>
+            {/* [custom] continuous conversation after a hands-free reply */}
+            <SettingRow label="Follow-up listening" description="After a Hey Jarvis reply, keep listening 5 seconds so you can answer without the wake word">
+              <button
+                onClick={() => { updateSettings({ handsFreeFollowUp: !settings.handsFreeFollowUp }); showSaved(); }}
+                className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                style={{ background: settings.handsFreeFollowUp ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}
+              >
+                <span
+                  className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform"
+                  style={{
+                    transform: settings.handsFreeFollowUp ? 'translateX(20px)' : 'translateX(0)',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                  }}
+                />
+              </button>
+            </SettingRow>
             <SettingRow label="Voice" description="Backend and voice used for spoken replies">
               <div className="flex items-center gap-2">
                 <span

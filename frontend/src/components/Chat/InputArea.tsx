@@ -577,10 +577,12 @@ export function InputArea() {
   // Detection pauses while a reply is streaming or being read aloud.
   const ttsState = useTtsStore((s) => s.state);
   const wakeWordThreshold = useAppStore((s) => s.settings.wakeWordThreshold);
+  const handsFreeFollowUp = useAppStore((s) => s.settings.handsFreeFollowUp);
   const handsFree = useWakeWord({
     busy: streamState.isStreaming || ttsState !== 'idle',
     threshold: wakeWordThreshold,
     onCommand: (text) => void sendMessage(text, true),
+    followUp: handsFreeFollowUp,
   });
   const handsFreeOn = handsFree.state !== 'off';
   useEffect(() => {
@@ -588,6 +590,7 @@ export function InputArea() {
   }, [handsFree.error]);
   const handsFreeStatus =
     handsFree.state === 'loading' ? 'Loading wake word model…'
+    : handsFree.state === 'recording' && handsFree.inFollowUp ? '이어서 말씀하세요… (5초 안에 말이 없으면 대기로 돌아가요)'
     : handsFree.state === 'recording' ? 'Listening… (stops after a pause)'
     : handsFree.state === 'transcribing' ? 'Transcribing…'
     : streamState.isStreaming || ttsState !== 'idle' ? 'Answering — wake word paused'

@@ -43,6 +43,11 @@ export function ChatArea() {
     if (!voiceOutputEnabled) return;
     useTtsStore.getState().ensureHealth();
   }, [voiceOutputEnabled]);
+  // [custom] replies on this device or the Mac mini speaker
+  const voiceOutputDevice = useAppStore((s) => s.settings.voiceOutputDevice);
+  useEffect(() => {
+    useTtsStore.getState().setOutputDevice(voiceOutputDevice);
+  }, [voiceOutputDevice]);
 
   // Speak on the falling edge of a stream -- the moment a reply finishes -- and
   // never merely because a finished reply happens to be on screen. Opening the

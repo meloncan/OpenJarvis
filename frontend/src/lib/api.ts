@@ -464,6 +464,31 @@ export async function synthesizeSpeech(
   return res.blob();
 }
 
+/** [custom] Speak on the Mac mini speaker; resolves when playback has finished. */
+export async function playOnMacMini(text: string, signal?: AbortSignal): Promise<void> {
+  const res = await apiFetch(`/v1/speech/play-local`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+    signal,
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = typeof body.detail === 'string' ? body.detail : '';
+    } catch {
+      // status-only message below
+    }
+    throw new Error(detail || `Mac mini playback failed: ${res.status}`);
+  }
+}
+
+/** [custom] Stop whatever the Mac mini is saying. */
+export async function stopMacMini(): Promise<void> {
+  await apiFetch(`/v1/speech/stop-local`, { method: 'POST' }).catch(() => {});
+}
+
 export async function fetchTtsHealth(): Promise<TtsHealth> {
   const res = await apiFetch(`/v1/speech/tts/health`);
   if (!res.ok) return { available: false };

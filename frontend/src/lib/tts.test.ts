@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('./api', () => ({
   synthesizeSpeech: vi.fn(),
   fetchTtsHealth: vi.fn(),
+  playOnMacMini: vi.fn(),
+  stopMacMini: vi.fn(() => Promise.resolve()),
 }));
 
-import { synthesizeSpeech, fetchTtsHealth } from './api';
+import { synthesizeSpeech, fetchTtsHealth, playOnMacMini, stopMacMini } from './api';
 import { useTtsStore, __resetTtsForTests, shouldAutoplayFinishedReply, replyWasAskedByVoice } from './tts';
 
 const synth = vi.mocked(synthesizeSpeech);
 const health = vi.mocked(fetchTtsHealth);
+const play = vi.mocked(playOnMacMini);
+const stopMac = vi.mocked(stopMacMini);
 
 /** Minimal HTMLAudioElement stand-in; jsdom cannot decode or play real audio. */
 class FakeAudio {
@@ -267,5 +271,29 @@ describe('replyWasAskedByVoice', () => {
       { role: 'assistant' },
     ])).toBe(false);
     expect(replyWasAskedByVoice([{ role: 'assistant' }])).toBe(false);
+  });
+});
+
+// [custom] Mac mini speaker: the server plays; 'speaking' lasts until it returns.
+describe('Mac mini output', () => {
+  it('sends the text to the Mac mini and stays speaking until playback ends', async () => {
+    let finish: () => void = () => {};
+    play.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const store = useTtsStore.getState();
+    store.setOutputDevice('macmini');
+    const done = useTtsStore.getState().speak('m1', '안녕하세요');
+    await Promise.resolve();
+    expect(useTtsStore.getState().state).toBe('speaking');
+    expect(play).toHaveBeenCalledWith('안녕하세요', expect.any(AbortSignal));
+    expect(synth).not.toHaveBeenCalled();
+    finish();
+    await done;
+    expect(useTtsStore.getState().state).toBe('idle');
+  });
+
+  it('stop() also stops the Mac mini', () => {
+    useTtsStore.getState().setOutputDevice('macmini');
+    useTtsStore.getState().stop();
+    expect(stopMac).toHaveBeenCalled();
   });
 });

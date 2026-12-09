@@ -496,6 +496,10 @@ def create_app(
     from openjarvis.server.usage_router import create_usage_router
 
     app.include_router(create_usage_router())
+    # [custom] speak replies on the Mac mini speaker
+    from openjarvis.server.speech_local_router import create_speech_local_router
+
+    app.include_router(create_speech_local_router())
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)

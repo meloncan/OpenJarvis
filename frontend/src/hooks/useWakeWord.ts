@@ -36,6 +36,10 @@ function getDetector(): Promise<WakeWordDetector> {
 }
 
 const COOLDOWN_MS = 1500;
+/** [custom] Follow-up window after a hands-free reply: speak again without the wake word. */
+export const FOLLOW_UP_MS = 5000;
+/** Quiet time before the window opens: a reply's text may end a moment before its voice starts. */
+const FOLLOW_UP_SETTLE_MS = 400;
 const MAX_BACKLOG = 40;
 
 function beep(ctx: AudioContext, freq: number) {
@@ -54,10 +58,18 @@ interface Options {
   busy: boolean;
   threshold: number;
   onCommand: (text: string) => void;
+  /** Listen FOLLOW_UP_MS after a reply to a hands-free command finishes. */
+  followUp?: boolean;
 }
 
-export function useWakeWord({ busy, threshold, onCommand }: Options) {
+export function useWakeWord({ busy, threshold, onCommand, followUp = false }: Options) {
   const [state, setStateRaw] = useState<HandsFreeState>('off');
+  // True while 'recording' was opened by the follow-up window, not the wake word.
+  const [inFollowUp, setInFollowUp] = useState(false);
+  const followUpRef = useRef(followUp);
+  followUpRef.current = followUp;
+  const inFollowUpRef = useRef(false);
+  inFollowUpRef.current = inFollowUp;
   const [error, setError] = useState<string | null>(null);
   // Live diagnostics for the status line: mic level (0-1) and best wake
   // score over the last ~0.5 s, plus whether audio frames are arriving.
@@ -85,6 +97,10 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     rec: Int16Array[];
     ep: Endpointer | null;
     wasBusy: boolean;
+    /** A command was sent; its reply has not finished yet. */
+    awaitingReply: boolean;
+    /** When busy last went false (0 = not settling). */
+    quietSince: number;
     cooldownUntil: number;
     queue: Promise<void>;
     backlog: number;
@@ -107,6 +123,7 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     pipeRef.current = null;
     meterRef.current = { level: 0, score: 0, frames: 0 };
     setMeter(meterRef.current);
+    setInFollowUp(false);
     setState('off');
   }, [setState]);
 
@@ -117,6 +134,7 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     p.ep = null;
     p.cooldownUntil = Date.now() + COOLDOWN_MS;
     detectorRef.current?.reset();
+    setInFollowUp(false);
     setState('listening');
   }, [setState]);
 
@@ -126,7 +144,10 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
       const language = useAppStore.getState().settings.speechLanguage || undefined;
       const result = await transcribeAudio(encodeWav(chunks), 'command.wav', { language });
       const text = cleanCommand(result.text ?? '');
-      if (text && pipeRef.current) onCommandRef.current(text);
+      if (text && pipeRef.current) {
+        pipeRef.current.awaitingReply = true;
+        onCommandRef.current(text);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -147,17 +168,34 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     if (stateRef.current === 'listening') {
       if (busyRef.current) {
         p.wasBusy = true;
+        p.quietSince = 0;
         return;
       }
       if (p.wasBusy) {
         p.wasBusy = false;
         det.reset();
         p.cooldownUntil = Date.now() + COOLDOWN_MS;
+        p.quietSince = Date.now();
+        if (!followUpRef.current) p.awaitingReply = false;
+      }
+      // [custom] The reply to a spoken command has finished (text and voice):
+      // listen for a follow-up without the wake word.
+      if (p.awaitingReply && p.quietSince && followUpRef.current
+          && Date.now() - p.quietSince >= FOLLOW_UP_SETTLE_MS) {
+        p.awaitingReply = false;
+        p.quietSince = 0;
+        p.rec = [];
+        p.ep = new Endpointer({ threshold: p.noise.threshold(), noSpeechTimeoutMs: FOLLOW_UP_MS });
+        beep(ctx, 660);
+        setInFollowUp(true);
+        setState('recording');
+        return;
       }
       p.noise.update(level);
       const [score = 0] = await det.push(frame);
       m.score = Math.max(m.score, score);
       if (score >= thresholdRef.current && Date.now() >= p.cooldownUntil) {
+        p.awaitingReply = false;
         p.rec = [];
         p.ep = new Endpointer({ threshold: p.noise.threshold() });
         beep(ctx, 880);
@@ -167,7 +205,8 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
       p.rec.push(frame);
       const r = p.ep.push(level);
       if (r === 'timeout') {
-        beep(ctx, 440);
+        // A silent follow-up window just closes; a wake-word timeout beeps.
+        if (!inFollowUpRef.current) beep(ctx, 440);
         backToListening();
       } else if (r === 'end' || r === 'max') {
         const chunks = p.rec;
@@ -245,6 +284,8 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
         rec: [],
         ep: null,
         wasBusy: false,
+        awaitingReply: false,
+        quietSince: 0,
         cooldownUntil: Date.now() + COOLDOWN_MS,
         queue: Promise.resolve(),
         backlog: 0,
@@ -296,5 +337,5 @@ export function useWakeWord({ busy, threshold, onCommand }: Options) {
     backToListening();
   }, [backToListening]);
 
-  return { state, error, meter, start, stop, cancel, analyserRef };
+  return { state, error, meter, start, stop, cancel, analyserRef, inFollowUp };
 }

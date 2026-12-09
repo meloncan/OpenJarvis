@@ -213,6 +213,24 @@ Google re-auth reminder (2026-12-09): the Google OAuth app is in Testing mode, s
 - `/v1/usage` `google` gives `state`: `ok`, `expiring` (24 h before), `expired` (the refresh grant is rejected; checked at most every 30 min, and Google's error body is never returned) or `not_connected`.
 - Frontend: `Chat/GoogleReauthBanner.tsx` above the chat (dismissible until it actually expires) and a "구글 캘린더 연결" row in the usage panel, both linking to `/v1/connectors/gcalendar/oauth/start`.
 
+### Follow-up listening and Mac mini voice output (2026-12-09)
+
+**Follow-up listening.** After the reply to a hands-free command has finished (the text and, if autoplay is on, the voice), the iPad listens for 5 s without the wake word. It plays a 660 Hz beep and shows "이어서 말씀하세요…". If nothing is said, it silently goes back to waiting for "Hey Jarvis".
+- Code: `hooks/useWakeWord.ts` `FOLLOW_UP_MS`, `awaitingReply`, plus `quietSince` with a 400 ms settle, because a reply's text can end a moment before its voice starts.
+- Setting: Settings → "Follow-up listening" (`settings.handsFreeFollowUp`, default on).
+
+**Mac mini voice output.** Settings → "Reply sound": This device / Mac mini (`settings.voiceOutputDevice`).
+- With Mac mini, `lib/tts.ts` calls `POST /v1/speech/play-local` (`api.ts` `playOnMacMini`) instead of playing in the browser. The TTS store gets the device from `ChatArea.tsx`, so `tts.ts` does not import the app store.
+- `server/speech_local_router.py` (new, registered in `app.py`) synthesizes with the configured TTS and plays the WAV with `/usr/bin/afplay` (fixed argv, temp file deleted).
+- While it speaks, a playing YouTube video is turned down to 15% through Chrome JS and restored afterwards.
+- The request returns when playback ends, which keeps hands-free "busy" for the whole utterance. One utterance at a time: a new one or `POST /v1/speech/stop-local` stops the current one by pid.
+
+Verified:
+- Headless Chrome E2E with a fake mic built from `say` clips, in both modes: wake → command → reply → follow-up opened → second command without the wake word → follow-up again → closed after 5.1 s of silence.
+- In Mac mini mode the window opened only after `play-local` returned. That was tested at volume 0; ducking was not tested live.
+
+Tests: `tests/server/test_speech_local.py` and `frontend/src/lib/tts.test.ts` ("Mac mini output").
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { synthesizeSpeech, fetchTtsHealth } from './api';
+import { synthesizeSpeech, fetchTtsHealth, playOnMacMini, stopMacMini } from './api';
 import { toSpeakableText } from './message-text';
 
 export type TtsState = 'idle' | 'loading' | 'speaking';
@@ -22,6 +22,9 @@ interface TtsStore {
   available: boolean | null;
   /** Last message spoken by autoplay, so a re-render never repeats it. */
   autoSpokenId: string | null;
+  /** [custom] 'macmini': the server plays replies on the Mac mini speaker. */
+  outputDevice: 'device' | 'macmini';
+  setOutputDevice: (device: 'device' | 'macmini') => void;
   speak: (id: string, text: string) => Promise<void>;
   stop: () => void;
   ensureHealth: () => Promise<void>;
@@ -94,6 +97,8 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
   errorId: null,
   available: null,
   autoSpokenId: null,
+  outputDevice: 'device',
+  setOutputDevice: (device) => set({ outputDevice: device }),
 
   ensureHealth: () => {
     if (healthProbe) return healthProbe;
@@ -124,6 +129,30 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
 
     const ac = new AbortController();
     controller = ac;
+
+    // [custom] Mac mini speaker: the server synthesizes and plays; the request
+    // returns when playback ends, so 'speaking' covers the whole utterance.
+    if (get().outputDevice === 'macmini') {
+      set({ state: 'speaking', speakingId: id });
+      try {
+        await playOnMacMini(trimmed, ac.signal);
+        if (mine === token) {
+          controller = null;
+          set({ state: 'idle', speakingId: null });
+        }
+      } catch (err) {
+        if (mine !== token) return;
+        controller = null;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        set({
+          state: 'idle',
+          speakingId: null,
+          error: err instanceof Error ? err.message : 'Mac mini playback failed',
+          errorId: id,
+        });
+      }
+      return;
+    }
 
     try {
       const blob = await synthesizeSpeech(trimmed, { signal: ac.signal });
@@ -163,6 +192,7 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
   stop: () => {
     token += 1;
     teardown();
+    if (get().outputDevice === 'macmini') void stopMacMini();
     set({ state: 'idle', speakingId: null, error: null, errorId: null });
   },
 }));
@@ -179,5 +209,6 @@ export function __resetTtsForTests(): void {
     errorId: null,
     available: null,
     autoSpokenId: null,
+    outputDevice: 'device',
   });
 }

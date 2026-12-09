@@ -110,6 +110,10 @@ interface Settings {
   voiceAutoplay: boolean;
   // [custom] Hands-free "Hey Jarvis" trigger score (0-1); lower = more sensitive.
   wakeWordThreshold: number;
+  /** [custom] Where spoken replies play: this device or the Mac mini speaker. */
+  voiceOutputDevice: 'device' | 'macmini';
+  /** [custom] After a hands-free reply, listen 5 s without the wake word. */
+  handsFreeFollowUp: boolean;
   // [custom] Whisper language for voice input ('' = auto-detect). Auto-detect
   // misreads short Korean commands as Chinese/Japanese, so default to 'ko'.
   speechLanguage: string;
@@ -151,6 +155,8 @@ function loadSettings(): Settings {
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     wakeWordThreshold: DEFAULT_WAKE_THRESHOLD,
+    voiceOutputDevice: 'device',
+    handsFreeFollowUp: true,
     speechLanguage: 'ko',
     timeZone: '',
   };
