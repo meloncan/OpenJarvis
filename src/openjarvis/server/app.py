@@ -492,6 +492,10 @@ def create_app(
             stop.set()
 
     app.include_router(create_digest_router())
+    # [custom] usage panel: Claude subscription limits + ElevenLabs credits
+    from openjarvis.server.usage_router import create_usage_router
+
+    app.include_router(create_usage_router())
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)

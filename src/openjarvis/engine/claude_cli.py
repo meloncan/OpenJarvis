@@ -300,6 +300,39 @@ def _result_error(result: Dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Subscription usage (rate_limit_event)
+# ---------------------------------------------------------------------------
+
+USAGE_FILE = "usage.json"
+
+
+def save_rate_limits(work_dir: Path, info: Any) -> None:
+    """Keep the latest ``rate_limit_info`` the CLI reported (usage panel)."""
+    if not isinstance(info, dict):
+        return
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        path = work_dir / USAGE_FILE
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"seen_at": time.time(), "info": info}), "utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        logger.debug("could not save Claude usage", exc_info=True)
+
+
+def load_rate_limits(work_dir: Path) -> Optional[Dict[str, Any]]:
+    """Return ``{"seen_at", "info"}`` from the last CLI run, or None."""
+    try:
+        data = json.loads((work_dir / USAGE_FILE).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return (
+        data if isinstance(data, dict) and isinstance(data.get("info"), dict) else None
+    )
+
+
+# ---------------------------------------------------------------------------
 # Conversation -> CLI session mapping
 # ---------------------------------------------------------------------------
 
@@ -544,6 +577,9 @@ async def _run_cli_owned(
             if event.get("type") == "result":
                 result = event
                 continue
+            if event.get("type") == "rate_limit_event":
+                save_rate_limits(settings.work_dir, event.get("rate_limit_info"))
+                continue
             if _is_message_start(event) and emitted:
                 yield ("text", "\n\n")  # separate text of successive turns
                 continue
@@ -738,6 +774,7 @@ __all__ = [
     "build_args",
     "child_env",
     "find_executable",
+    "load_rate_limits",
     "load_settings",
     "run_cli",
     "text_delta",

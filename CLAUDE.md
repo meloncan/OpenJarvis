@@ -195,6 +195,18 @@ Limits:
 - Model: `eleven_flash_v2_5` (0.5 credit/char, chosen by the user over `eleven_multilingual_v2`). `start-server.sh` sets it through `ELEVENLABS_MODEL`.
 - Checked: `/v1/speech/tts/health` → elevenlabs, and `/v1/speech/synthesize` returns WAV.
 
+### Usage panel instead of the System panel (2026-12-09)
+
+The chat's right-hand panel now shows usage. `ChatPage.tsx` renders `Chat/UsagePanel.tsx` in place of `SystemPanel` (energy, token counts, cloud price comparison). `SystemPanel.tsx` itself is untouched, so it is easy to restore.
+
+| File | Role |
+|---|---|
+| `engine/claude_cli.py` | `save_rate_limits()` stores each CLI `rate_limit_event.rate_limit_info` in `~/.openjarvis/claude_cli/usage.json` (0600), and `load_rate_limits()` reads it back. Windows are under `unifiedWindows` (`five_hour`, `seven_day`, each with `utilization` 0–1 and `resetsAt`), so it refreshes on every reply at no extra cost |
+| `server/usage_router.py` (new), `server/app.py` | `GET /v1/usage` returns `claude` (the windows above) plus `elevenlabs` (`/v1/user/subscription`, cached 60 s, which needs the key's **User: Read** permission). The key is never echoed |
+| `frontend/src/components/Chat/UsagePanel.tsx`, `lib/usage.ts` | Bars per window with reset times, ElevenLabs remaining credits with characters left at the flash rate, and refresh every 30 s and after each reply |
+
+Tests: `tests/server/test_usage_router.py` and `frontend/src/lib/usage.test.ts`.
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.
