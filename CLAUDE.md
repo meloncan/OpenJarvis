@@ -227,7 +227,7 @@ Google re-auth reminder (2026-12-09): the Google OAuth app is in Testing mode, s
 
 Verified:
 - Headless Chrome E2E with a fake mic built from `say` clips, in both modes: wake → command → reply → follow-up opened → second command without the wake word → follow-up again → closed after 5.1 s of silence.
-- In Mac mini mode the window opened only after `play-local` returned. That was tested at volume 0; ducking was not tested live.
+- In Mac mini mode the window opened only after `play-local` returned. That was tested at volume 0. Live ducking check, also at volume 0: video volume 1 → 0.15 while speaking → 1.
 
 Tests: `tests/server/test_speech_local.py` and `frontend/src/lib/tts.test.ts` ("Mac mini output").
 
