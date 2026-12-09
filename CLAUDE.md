@@ -184,7 +184,7 @@ Limits:
 - `~/.openjarvis/config.toml` `[speech] tts_backend = "elevenlabs"`, `voice_id` = a voice the user designed (My Voices).
 - The key is in `~/.openjarvis/secrets/elevenlabs_api_key` (0600). It is restricted to Text to Speech plus Voices read, with a monthly credit cap.
 - The backend reads only the `ELEVENLABS_API_KEY` env var, so **start the server with `~/.openjarvis/start-server.sh`**. The script exports the key and `OPENJARVIS_PUBLIC_URL`, taken from `tailscale status`, then restarts `:8000`.
-- Model: `ELEVENLABS_MODEL` env, default `eleven_multilingual_v2` (1 credit/char); `eleven_flash_v2_5` costs half.
+- Model: `eleven_flash_v2_5` (0.5 credit/char, chosen by the user over `eleven_multilingual_v2`). `start-server.sh` sets it through `ELEVENLABS_MODEL`.
 - Checked: `/v1/speech/tts/health` → elevenlabs, and `/v1/speech/synthesize` returns WAV.
 
 ## Remote access (Tailscale)
