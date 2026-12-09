@@ -179,6 +179,14 @@ Limits:
 
 `src/openjarvis/engine/nim.py` `health()` returns False for a hosted (cloud) endpoint when `NIM_API_KEY` is unset. NVIDIA's public catalog answers `/v1/models` without a key, so about 25 unusable NIM models filled the picker. Test: `tests/engine/test_nim.py`.
 
+### ElevenLabs voice (2026-12-09, config only, no code change)
+
+- `~/.openjarvis/config.toml` `[speech] tts_backend = "elevenlabs"`, `voice_id` = a voice the user designed (My Voices).
+- The key is in `~/.openjarvis/secrets/elevenlabs_api_key` (0600). It is restricted to Text to Speech plus Voices read, with a monthly credit cap.
+- The backend reads only the `ELEVENLABS_API_KEY` env var, so **start the server with `~/.openjarvis/start-server.sh`**. The script exports the key and `OPENJARVIS_PUBLIC_URL`, taken from `tailscale status`, then restarts `:8000`.
+- Model: `ELEVENLABS_MODEL` env, default `eleven_multilingual_v2` (1 credit/char); `eleven_flash_v2_5` costs half.
+- Checked: `/v1/speech/tts/health` → elevenlabs, and `/v1/speech/synthesize` returns WAV.
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.
