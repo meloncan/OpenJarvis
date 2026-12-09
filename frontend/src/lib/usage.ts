@@ -29,3 +29,21 @@ export function formatAgo(unixSeconds: number, now: number = Date.now()): string
   if (hours < 24) return `${hours}시간 전`;
   return `${Math.round(hours / 24)}일 전`;
 }
+
+export interface GoogleStatus {
+  connected: boolean;
+  state: 'ok' | 'expiring' | 'expired' | 'not_connected';
+  expires_at?: number | null;
+  reauth_path: string;
+}
+
+/** Banner text for the chat screen, or null when no warning is needed. */
+export function googleBannerText(g: GoogleStatus | undefined, now: Date = new Date()): string | null {
+  if (!g || !g.connected) return null;
+  if (g.state === 'expired') return '구글 캘린더 연결이 만료됐어요. 다시 연결해야 일정을 볼 수 있어요.';
+  if (g.state === 'expiring') {
+    const when = g.expires_at ? formatReset(g.expires_at, now) : '곧';
+    return `구글 캘린더 연결이 ${when}에 만료돼요. 미리 다시 연결해 주세요.`;
+  }
+  return null;
+}

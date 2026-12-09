@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useAppStore } from '../../lib/store';
 import { getBase, authHeaders } from '../../lib/api';
-import { formatAgo, formatReset, windowLabel } from '../../lib/usage';
+import { formatAgo, formatReset, windowLabel, type GoogleStatus } from '../../lib/usage';
 
 interface ClaudeWindow {
   name: string;
@@ -25,6 +25,7 @@ interface UsageData {
     resets_at?: number | null;
     tier?: string;
   };
+  google?: GoogleStatus;
 }
 
 const ELEVEN_REASONS: Record<string, string> = {
@@ -130,6 +131,27 @@ export function UsagePanel() {
             usage && <Note>아직 기록이 없습니다. Claude와 한 번 대화하면 표시됩니다.</Note>
           )}
         </section>
+
+        {usage?.google?.connected && (
+          <section>
+            <Heading>구글 캘린더 연결</Heading>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                {usage.google.state === 'expired' ? '만료됨' : usage.google.expires_at ? `만료 ${formatReset(usage.google.expires_at)}` : '연결됨'}
+              </span>
+              <a
+                href={`${getBase()}${usage.google.reauth_path}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs"
+                style={{ color: 'var(--color-accent)' }}
+              >
+                다시 연결
+              </a>
+            </div>
+            <Note>테스트 모드라 7일마다 다시 연결해야 해요</Note>
+          </section>
+        )}
 
         <section>
           <Heading>ElevenLabs 크레딧</Heading>

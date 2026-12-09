@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAgo, formatReset, windowLabel } from './usage';
+import { formatAgo, formatReset, googleBannerText, windowLabel } from './usage';
 
 describe('UsagePanel helpers', () => {
   it('labels known windows in Korean', () => {
@@ -22,5 +22,20 @@ describe('UsagePanel helpers', () => {
     expect(formatAgo(now / 1000, now)).toBe('방금');
     expect(formatAgo(now / 1000 - 5 * 60, now)).toBe('5분 전');
     expect(formatAgo(now / 1000 - 3 * 3600, now)).toBe('3시간 전');
+  });
+});
+
+describe('googleBannerText', () => {
+  const base = { connected: true, reauth_path: '/v1/connectors/gcalendar/oauth/start' };
+  it('is silent when fine or not connected', () => {
+    expect(googleBannerText({ ...base, state: 'ok' })).toBeNull();
+    expect(googleBannerText({ ...base, connected: false, state: 'not_connected' })).toBeNull();
+    expect(googleBannerText(undefined)).toBeNull();
+  });
+  it('warns before and after expiry', () => {
+    const now = new Date(2026, 11, 15, 9, 0);
+    const exp = new Date(2026, 11, 15, 15, 41).getTime() / 1000;
+    expect(googleBannerText({ ...base, state: 'expiring', expires_at: exp }, now)).toContain('오늘 15:41');
+    expect(googleBannerText({ ...base, state: 'expired' })).toContain('만료됐어요');
   });
 });

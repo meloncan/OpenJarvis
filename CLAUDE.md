@@ -207,6 +207,12 @@ The chat's right-hand panel now shows usage. `ChatPage.tsx` renders `Chat/UsageP
 
 Tests: `tests/server/test_usage_router.py` and `frontend/src/lib/usage.test.ts`.
 
+Google re-auth reminder (2026-12-09): the Google OAuth app is in Testing mode, so its refresh token dies 7 days after consent.
+- `connectors/consent.py` (new) stores consent times in `~/.openjarvis/connectors/oauth_consent.json`.
+- The OAuth callback in `connectors_router.py` records the time (`[custom]`). The first value, 2026-12-08 15:41, was seeded from the token files' mtime.
+- `/v1/usage` `google` gives `state`: `ok`, `expiring` (24 h before), `expired` (the refresh grant is rejected; checked at most every 30 min, and Google's error body is never returned) or `not_connected`.
+- Frontend: `Chat/GoogleReauthBanner.tsx` above the chat (dismissible until it actually expires) and a "구글 캘린더 연결" row in the usage panel, both linking to `/v1/connectors/gcalendar/oauth/start`.
+
 ## Remote access (Tailscale)
 
 - `tailscale serve --bg 5173` makes `https://<host>.<tailnet>.ts.net` reachable from the tailnet only.

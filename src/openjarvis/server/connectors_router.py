@@ -881,6 +881,14 @@ def create_connectors_router():
         for filename in provider.credential_files:
             save_tokens(str(_CONNECTORS_DIR / filename), payload)
 
+        # [custom] remember when consent was given (Google Testing mode: 7 days)
+        try:
+            from openjarvis.connectors.consent import record_consent
+
+            record_consent(_CONNECTORS_DIR, connector_id)
+        except OSError:
+            logger.warning("could not record OAuth consent time", exc_info=True)
+
         # Clear cached instance so it picks up new credentials
         _instances.pop(connector_id, None)
 

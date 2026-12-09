@@ -7,6 +7,8 @@
   reply; nothing extra is sent to Anthropic.
 * ``elevenlabs``: ``/v1/user/subscription`` (needs the key's "User: Read"
   permission), cached for a minute.
+* ``google``: when the Calendar consent runs out (Testing mode: 7 days) and
+  whether the refresh token still works (checked at most every 30 minutes).
 """
 
 from __future__ import annotations
@@ -101,9 +103,73 @@ def elevenlabs_usage() -> Dict[str, Any]:
 
 
 def reset_cache() -> None:
-    global _eleven_cache
+    global _eleven_cache, _google_check
     with _cache_lock:
         _eleven_cache = None
+        _google_check = None
+
+
+_GOOGLE_CHECK_SECONDS = 30 * 60
+_WARN_BEFORE_SECONDS = 24 * 3600
+_REAUTH_PATH = "/v1/connectors/gcalendar/oauth/start"
+_google_check: Optional[tuple[float, Optional[str]]] = None
+
+
+def _refresh_error() -> Optional[str]:
+    """Return None if the stored refresh token works, else a short reason."""
+    global _google_check
+    with _cache_lock:
+        if (
+            _google_check
+            and time.monotonic() - _google_check[0] < _GOOGLE_CHECK_SECONDS
+        ):
+            return _google_check[1]
+    from openjarvis.connectors.google_auth import GoogleAuthError, refresh_access_token
+    from openjarvis.connectors.oauth import _CONNECTORS_DIR
+
+    error: Optional[str]
+    try:
+        refresh_access_token(str(_CONNECTORS_DIR / "gcalendar.json"))
+        error = None
+    except GoogleAuthError as exc:
+        # Never echo Google's body (it can quote the request); keep the status.
+        text = str(exc)
+        error = "rejected" if "failed (4" in text else "missing"
+    except httpx.HTTPError:
+        return "network"  # not cached: retry on the next poll
+    with _cache_lock:
+        _google_check = (time.monotonic(), error)
+    return error
+
+
+def google_status(now: Optional[float] = None) -> Dict[str, Any]:
+    from openjarvis.connectors.consent import TESTING_TOKEN_LIFETIME_S, load_consents
+    from openjarvis.connectors.oauth import _CONNECTORS_DIR
+
+    if not (_CONNECTORS_DIR / "gcalendar.json").exists():
+        return {
+            "connected": False,
+            "state": "not_connected",
+            "reauth_path": _REAUTH_PATH,
+        }
+    now = time.time() if now is None else now
+    consented = load_consents(_CONNECTORS_DIR).get("gcalendar")
+    expires_at = consented + TESTING_TOKEN_LIFETIME_S if consented else None
+    error = _refresh_error()
+    if error in ("rejected", "missing"):
+        state = "expired"
+    elif expires_at is not None and expires_at - now <= _WARN_BEFORE_SECONDS:
+        state = "expiring"  # only a rejected refresh means it is really gone
+    else:
+        state = "ok"
+    return {
+        "connected": True,
+        "state": state,
+        "consented_at": consented,
+        "expires_at": expires_at,
+        "check": error or "ok",
+        "reauth_path": _REAUTH_PATH,
+    }
 
 
 def create_usage_router() -> APIRouter:
@@ -111,6 +177,10 @@ def create_usage_router() -> APIRouter:
 
     @router.get("/v1/usage")
     def usage() -> Dict[str, Any]:
-        return {"claude": claude_usage(), "elevenlabs": elevenlabs_usage()}
+        return {
+            "claude": claude_usage(),
+            "elevenlabs": elevenlabs_usage(),
+            "google": google_status(),
+        }
 
     return router

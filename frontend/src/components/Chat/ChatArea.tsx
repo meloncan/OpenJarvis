@@ -4,6 +4,7 @@ import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
+import { GoogleReauthBanner } from './GoogleReauthBanner';
 import { replyWasAskedByVoice, shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
@@ -146,6 +147,9 @@ export function ChatArea() {
           <PanelIcon size={16} />
         </button>
       </div>
+
+      {/* [custom] Google Calendar re-auth reminder */}
+      <GoogleReauthBanner />
 
       {/* Data sources banner */}
       {hasConnectedSources === false && !bannerDismissed && (
