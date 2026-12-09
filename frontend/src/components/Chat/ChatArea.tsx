@@ -4,7 +4,7 @@ import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
-import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
+import { replyWasAskedByVoice, shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
@@ -65,6 +65,7 @@ export function ChatArea() {
     if (!voiceOutputEnabled || !voiceAutoplay) return;
 
     if (!last || last.role !== 'assistant' || activeId === null) return;
+    if (!replyWasAskedByVoice(messages)) return; // [custom] Hey Jarvis replies only
 
     // Model loading may still be in flight when a fast reply completes. Wait
     // for the probe, then confirm that this is still the active finished reply.

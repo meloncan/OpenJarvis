@@ -6,7 +6,7 @@ vi.mock('./api', () => ({
 }));
 
 import { synthesizeSpeech, fetchTtsHealth } from './api';
-import { useTtsStore, __resetTtsForTests, shouldAutoplayFinishedReply } from './tts';
+import { useTtsStore, __resetTtsForTests, shouldAutoplayFinishedReply, replyWasAskedByVoice } from './tts';
 
 const synth = vi.mocked(synthesizeSpeech);
 const health = vi.mocked(fetchTtsHealth);
@@ -250,5 +250,22 @@ describe('autoplay gating', () => {
     expect(
       shouldAutoplayFinishedReply('chat-1', 'chat-2', true, { role: 'assistant', id: 'old' }, null),
     ).toBe(false);
+  });
+});
+
+// [custom] Only replies to Hey Jarvis questions autoplay.
+describe('replyWasAskedByVoice', () => {
+  it('is true only when the question before the reply was spoken', () => {
+    expect(replyWasAskedByVoice([
+      { role: 'user', spoken: true },
+      { role: 'assistant' },
+    ])).toBe(true);
+    expect(replyWasAskedByVoice([
+      { role: 'user', spoken: true },
+      { role: 'assistant' },
+      { role: 'user' },
+      { role: 'assistant' },
+    ])).toBe(false);
+    expect(replyWasAskedByVoice([{ role: 'assistant' }])).toBe(false);
   });
 });

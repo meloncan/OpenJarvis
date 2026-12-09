@@ -176,6 +176,8 @@ Short spoken answers (2026-12-09): hands-free (Hey Jarvis) questions are sent wi
 - The chat, traces and memory keep the original text. Typed questions are unchanged.
 - Why: ElevenLabs bills per character. Live: weather 316 → 98 characters, schedule 77.
 - Test: `test_route_spoken_question_asks_cli_for_short_answer`.
+- Autoplay ("Speak replies automatically") reads only replies to spoken questions. The user message carries `spoken: true` (`types/index.ts`), and
+  `ChatArea.tsx` checks `replyWasAskedByVoice()` (`lib/tts.ts`). Typed answers stay silent unless the read-aloud button is used. Test: `tts.test.ts`.
 
 Limits:
 - Other OpenJarvis tools (`knowledge_search` over synced data, `digest_collect`, calculator) are not exposed to Claude.

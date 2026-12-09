@@ -207,6 +207,7 @@ export function InputArea() {
       role: 'user',
       content,
       timestamp: Date.now(),
+      ...(spoken ? { spoken: true } : {}),
     };
     addMessage(convId, userMsg);
 

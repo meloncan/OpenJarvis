@@ -127,6 +127,8 @@ export interface ChatMessage {
   usage?: TokenUsage;
   telemetry?: MessageTelemetry;
   audio?: { url: string };
+  /** [custom] User message asked via Hey Jarvis (hands-free). Only replies to these autoplay. */
+  spoken?: boolean;
 }
 
 export interface Conversation {

@@ -52,6 +52,19 @@ export function shouldAutoplayFinishedReply(
     && lastMessage.id !== autoSpokenId;
 }
 
+/**
+ * [custom] Autoplay only answers to questions asked via Hey Jarvis: typed
+ * questions get long answers, and ElevenLabs bills per character.
+ */
+export function replyWasAskedByVoice(
+  messages: ReadonlyArray<{ role: string; spoken?: boolean }>,
+): boolean {
+  for (let i = messages.length - 2; i >= 0; i--) {
+    if (messages[i].role === 'user') return messages[i].spoken === true;
+  }
+  return false;
+}
+
 function teardown(): void {
   if (audio) {
     // Detach first: clearing src re-runs the media load algorithm, which fails
